@@ -7,7 +7,10 @@ name = "vpnctl"
 version = "0.1.0"
 description = "File-based administration of a self-managed VPN network"
 requires-python = ">=3.13,<3.14"
-dependencies = []
+dependencies = [
+    "ansible-core==2.19.3",
+    "ansible-runner==2.4.2",
+]
 
 [project.scripts]
 vpnctl = "vpnctl.cli:main"
