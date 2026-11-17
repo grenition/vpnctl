@@ -1,0 +1,77 @@
+from copy import deepcopy
+from pathlib import Path
+import tempfile
+import unittest
+
+from vpnctl.network import ConfigError, load_network, parse_network
+
+
+def topology():
+    return {
+        "schema_version": 1,
+        "project_id": "test-network",
+        "nodes": [
+            {"id": "entry-1", "role": "entry", "provider": "lima"},
+            {"id": "exit-1", "role": "exit", "provider": "lima"},
+        ],
+        "connections": [{
+            "id": "cascade", "node": "exit-1", "sources": ["entry-1"],
+            "kind": "service", "adapter": "xray", "protocol": "vless",
+            "transport": "raw", "security": "reality", "port": 443,
+        }],
+        "policy": {"russian_domains": ["local.test"], "foreign_ips": ["203.0.113.0/24"]},
+    }
+
+
+class NetworkTests(unittest.TestCase):
+    def test_parses_independent_groups_and_connections(self):
+        network = parse_network(topology())
+        self.assertEqual(network.connections[0].sources, ("entry-1",))
+        self.assertEqual(network.policy.ipv6, "block")
+        data = topology()
+        data["nodes"].append({"id": "entry-2", "role": "entry", "provider": "lima"})
+        self.assertEqual(len(parse_network(data).nodes), 3)
+
+    def test_rejects_duplicate_ids_and_missing_references(self):
+        for collection in ("nodes", "connections"):
+            data = topology()
+            data[collection].append(deepcopy(data[collection][0]))
+            with self.subTest(collection=collection), self.assertRaisesRegex(ConfigError, "duplicate ID"):
+                parse_network(data)
+        for field, value in (("node", "missing"), ("sources", ["missing"])):
+            data = topology()
+            data["connections"][0][field] = value
+            with self.subTest(field=field), self.assertRaisesRegex(ConfigError, "missing node missing"):
+                parse_network(data)
+
+    def test_rejects_unsupported_versions_and_wrong_types(self):
+        for version in (None, 2, "1", True):
+            data = topology()
+            data["schema_version"] = version
+            with self.subTest(version=version), self.assertRaisesRegex(ConfigError, "supported version"):
+                parse_network(data)
+        for value in (0, 65536, True, "443"):
+            data = topology()
+            data["connections"][0]["port"] = value
+            with self.subTest(port=value), self.assertRaises(ConfigError):
+                parse_network(data)
+
+    def test_toml_loading_and_safe_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "network.toml"
+            path.write_text('schema_version = 1\nproject_id = "empty"\n')
+            self.assertEqual(load_network(path).project_id, "empty")
+            path.write_text('secret = "sensitive-token')
+            with self.assertRaises(ConfigError) as caught:
+                load_network(path)
+            self.assertNotIn("sensitive-token", str(caught.exception))
+
+    def test_unknown_fields_fail_instead_of_ignoring_policy(self):
+        data = topology()
+        data["policy"]["foreign_ip"] = ["0.0.0.0/0"]
+        with self.assertRaisesRegex(ConfigError, "unknown fields"):
+            parse_network(data)
+
+
+if __name__ == "__main__":
+    unittest.main()
