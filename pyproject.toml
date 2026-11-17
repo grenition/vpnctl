@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vpnctl"
+version = "0.1.0"
+description = "File-based administration of a self-managed VPN network"
+requires-python = ">=3.13,<3.14"
+dependencies = []
+
+[project.scripts]
+vpnctl = "vpnctl.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
