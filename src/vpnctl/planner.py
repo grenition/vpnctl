@@ -1,0 +1,36 @@
+from vpnctl.diagnostics import redact, secret_values
+from vpnctl.network import Network
+from vpnctl.revisions import revision
+from vpnctl.state import StateError
+
+
+def plan(network: Network, state: dict) -> dict:
+    if state["project_id"] != network.project_id:
+        raise StateError("State belongs to a different project")
+    desired = revision(network)
+    changes = []
+    desired_ids = {node.id for node in network.nodes}
+    for node in sorted(network.nodes, key=lambda node: (node.role != "exit", node.id)):
+        current = state["nodes"].get(node.id, {})
+        if current and current["role"] != node.role:
+            raise StateError(f"Node {node.id}: changing the role requires a new ID")
+        if node.desired_state != "active":
+            action = "drain" if node.desired_state == "draining" else "retire-after-dependencies"
+        elif not current:
+            action = "prepare"
+        elif current.get("applied_release") == desired and current.get("error") is None:
+            action = "verify"
+        else:
+            action = "update"
+        changes.append({
+            "node": node.id, "role": node.role, "action": action,
+            "desired_release": desired,
+            "applied_release": current.get("applied_release"),
+            "active_geodata": current.get("active_geodata"),
+            "error": current.get("error"),
+        })
+    for node_id, current in sorted(state["nodes"].items()):
+        if node_id not in desired_ids:
+            changes.append({"node": node_id, "role": current["role"], "action": "drain", "applied_release": current.get("applied_release")})
+    secrets = secret_values(state["service_secrets"]) | secret_values(state["access"]) | set(state["access"])
+    return redact({"project_id": network.project_id, "desired_release": desired, "nodes": changes}, secrets)
