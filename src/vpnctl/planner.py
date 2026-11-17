@@ -1,12 +1,14 @@
+from vpnctl.adapters import Registry, registry
 from vpnctl.diagnostics import redact, secret_values
 from vpnctl.network import Network
 from vpnctl.revisions import revision
 from vpnctl.state import StateError
 
 
-def plan(network: Network, state: dict) -> dict:
+def plan(network: Network, state: dict, adapters: Registry = registry) -> dict:
     if state["project_id"] != network.project_id:
         raise StateError("State belongs to a different project")
+    adapters.validate(network)
     desired = revision(network)
     changes = []
     desired_ids = {node.id for node in network.nodes}

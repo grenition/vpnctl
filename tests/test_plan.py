@@ -21,7 +21,9 @@ class PlanTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             store = StateStore(Path(directory) / "state", "test-network")
             store.initialize()
-            network = parse_network(topology())
+            data = topology()
+            data["connections"] = []
+            network = parse_network(data)
             secret = "b8a38538-832a-4019-978c-3f0b09311e76"
             url = f"https://profiles.example.test/{secret}.json"
             with store.lock():

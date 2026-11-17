@@ -1,0 +1,101 @@
+from dataclasses import dataclass
+from typing import Protocol
+
+from vpnctl.errors import VpnctlError
+from vpnctl.network import Connection, Network
+
+
+class CompatibilityError(VpnctlError):
+    pass
+
+
+@dataclass(frozen=True)
+class Capabilities:
+    roles: frozenset[str]
+    combinations: frozenset[tuple[str, str, str]]
+    routes: frozenset[str]
+    dns: frozenset[str]
+    exports: frozenset[str]
+    platforms: frozenset[str]
+    failover: bool = False
+
+
+@dataclass(frozen=True)
+class Requirements:
+    roles: frozenset[str]
+    routes: frozenset[str]
+    dns: frozenset[str]
+    exports: frozenset[str]
+    platforms: frozenset[str]
+    failover: bool
+
+
+@dataclass(frozen=True)
+class Artifact:
+    path: str
+    content: bytes
+    secret: bool = True
+
+
+@dataclass(frozen=True)
+class GeneratedConfig:
+    artifacts: tuple[Artifact, ...]
+    validation_command: tuple[str, ...]
+    engine_version: str
+    adapter_version: str
+
+
+class Adapter(Protocol):
+    name: str
+    capabilities: Capabilities
+
+    def generate(self, network: Network, connection: Connection, secrets: dict) -> GeneratedConfig: ...
+
+
+class Registry:
+    def __init__(self):
+        self._adapters: dict[str, Adapter] = {}
+
+    def register(self, adapter: Adapter) -> None:
+        if adapter.name in self._adapters:
+            raise CompatibilityError(f"Adapter {adapter.name} is already registered")
+        self._adapters[adapter.name] = adapter
+
+    def get(self, name: str) -> Adapter:
+        if name not in self._adapters:
+            raise CompatibilityError(f"Adapter {name} is not registered")
+        return self._adapters[name]
+
+    def validate(self, network: Network) -> None:
+        nodes = {node.id: node for node in network.nodes}
+        active_entries = sum(node.role == "entry" and node.desired_state == "active" for node in network.nodes)
+        active_exits = sum(node.role == "exit" and node.desired_state == "active" for node in network.nodes)
+        for connection in network.connections:
+            adapter = self.get(connection.adapter)
+            capabilities = adapter.capabilities
+            combination = (connection.protocol, connection.transport, connection.security)
+            if combination not in capabilities.combinations:
+                supported = ", ".join("/".join(item) for item in sorted(capabilities.combinations))
+                raise CompatibilityError(f"Connection {connection.id}: unsupported protocol/transport/security; supported: {supported}")
+            roles = {nodes[connection.node].role, *(nodes[source].role for source in connection.sources)}
+            if connection.kind == "client":
+                roles.add("client")
+                if nodes[connection.node].role == "exit" and not network.policy.direct_foreign_clients:
+                    raise CompatibilityError(f"Connection {connection.id}: direct foreign client access is disabled")
+            required = Requirements(
+                roles=frozenset(roles),
+                routes=frozenset({"split", "default-deny", "verified-ip", f"ipv6-{network.policy.ipv6}"}),
+                dns=frozenset({"split-doh", "bootstrap", "ttl", "tun"}),
+                exports=frozenset({"happ-json"}) if connection.kind == "client" else frozenset(),
+                platforms=frozenset({"linux"}),
+                failover=active_entries > 1 or active_exits > 1,
+            )
+            for field in ("roles", "routes", "dns", "exports", "platforms"):
+                missing = getattr(required, field) - getattr(capabilities, field)
+                if missing:
+                    raise CompatibilityError(f"Connection {connection.id}: adapter lacks {field}: {', '.join(sorted(missing))}")
+            if required.failover and not capabilities.failover:
+                raise CompatibilityError(f"Connection {connection.id}: adapter lacks failover")
+
+
+registry = Registry()
