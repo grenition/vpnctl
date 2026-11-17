@@ -242,10 +242,12 @@ source = { editable = "." }
 dependencies = [
     { name = "ansible-core" },
     { name = "ansible-runner" },
+    { name = "cryptography" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "ansible-core", specifier = "==2.19.3" },
     { name = "ansible-runner", specifier = "==2.4.2" },
+    { name = "cryptography", specifier = "==50.0.2" },
 ]

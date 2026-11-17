@@ -96,6 +96,3 @@ class Registry:
                     raise CompatibilityError(f"Connection {connection.id}: adapter lacks {field}: {', '.join(sorted(missing))}")
             if required.failover and not capabilities.failover:
                 raise CompatibilityError(f"Connection {connection.id}: adapter lacks failover")
-
-
-registry = Registry()

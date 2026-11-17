@@ -1,4 +1,5 @@
-from vpnctl.adapters import Registry, registry
+from vpnctl.adapters import Registry
+from vpnctl.builtin_adapters import registry
 from vpnctl.diagnostics import redact, secret_values
 from vpnctl.network import Network
 from vpnctl.revisions import revision
