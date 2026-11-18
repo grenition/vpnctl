@@ -38,7 +38,10 @@ def main(argv: list[str] | None = None) -> int:
     access_export.add_argument('--socks-port', type=int, default=10808)
     access_export.add_argument('--json', action='store_true')
     access_publish = access_commands.add_parser('publish', help='Publish a complete profile and its HTTP metadata over SSH')
-    access_publish.add_argument('--access-index', type=int)
+    publication_selection = access_publish.add_mutually_exclusive_group()
+    publication_selection.add_argument('--access-index', type=int)
+    publication_selection.add_argument('--release', help='Restore a saved publication after its entry releases have been restored')
+    access_publish.add_argument('--socks-port', type=int, default=10808)
     access_publish.add_argument('--json', action='store_true')
     lab = commands.add_parser("lab", help="Manage project-owned local VMs")
     lab_commands = lab.add_subparsers(dest="lab_command", required=True)
@@ -63,12 +66,15 @@ def main(argv: list[str] | None = None) -> int:
                 for index, (_, item) in enumerate(access_list(store.read()), 1):
                     print(f"{index}: {item.get('status', 'pending')}; created={item.get('created_at', 'unknown')}; entries={item.get('entries', 'all')}")
             elif args.access_command == 'publish':
-                from vpnctl.publication import publish
-                report = publish(network, store, access_index=args.access_index)
+                from vpnctl.publication import publish, restore
+                report = restore(network, store, args.release) if args.release else publish(network, store, access_index=args.access_index, socks_port=args.socks_port)
                 if args.json:
                     print(json.dumps(redact(report), indent=2))
                 else:
-                    print(f"Published and verified profile; protected subscription URL: {redact(report['url_file'])}")
+                    if args.release:
+                        print(f"Restored and verified publication {report['release_id']}")
+                    else:
+                        print(f"Published and verified profile; protected subscription URL: {redact(report['url_file'])}")
             else:
                 from vpnctl.profiles import export
                 report = export(network, store, access_index=args.access_index, output=args.output_dir, format=args.format,

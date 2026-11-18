@@ -11,7 +11,7 @@ from vpnctl.ansible import DeploymentError, run_playbook
 from vpnctl.bundles import digest
 from vpnctl.deployment import prepare_inventory
 from vpnctl.node_runtime import ActivationError, verify_files
-from vpnctl.profiles import export, ready_entries, select_access
+from vpnctl.profiles import access_list, export, ready_entries, select_access
 from vpnctl.publication_runtime import check_response
 from vpnctl.revisions import revision
 from vpnctl.state import StateError, atomic_json, private_directory, read_private_json, sync_directory
@@ -81,11 +81,30 @@ def verify_response(url, expected):
         raise DeploymentError('Published response failed body or required HTTP-header verification') from None
 
 
-def publish(network, store, *, access_index=None, runner=run_playbook, engine=None):
+def deploy_publication(network, store, state, release_id, source, manifest, runner):
+    hosting = network.publication
+    generated = prepare_inventory(network, state)
+    inventory = {'all': {'hosts': {hosting.node: generated['all']['hosts'][hosting.node]}}}
+    result = runner(Path(__file__).resolve().parents[2] / 'ansible/publish.yml', inventory,
+                    {'vpnctl_publication_source': str(source), 'vpnctl_publication_id': release_id,
+                     'vpnctl_publication_root': REMOTE_ROOT}, store.directory)
+    activation = result.nodes[hosting.node].activation or {}
+    if result.returncode or not activation.get('success') or activation.get('release_id') != release_id:
+        raise DeploymentError('Static publication did not pass activation checks')
+    for key, expected in manifest['descriptor']['profiles'].items():
+        verify_response(hosting.base_url + '/' + key + '.json', expected)
+
+
+def publish(network, store, *, access_index=None, socks_port=10808, runner=run_playbook, engine=None):
     hosting = network.publication
     if hosting is None:
         raise DeploymentError('Static publication is not configured')
-    exported = export(network, store, access_index=access_index, engine=engine)
+    initial = store.read()
+    credential = select_access(initial, access_index)
+    selected = set(initial.get('publication', {}).get('profiles', {})) | {credential}
+    exports = {key: export(network, store, access_index=index, socks_port=socks_port, engine=engine)
+               for index, (key, _) in enumerate(access_list(initial), 1) if key in selected}
+    exported = exports[credential]
     with store.lock():
         state = store.read()
         credential = select_access(state, access_index)
@@ -96,13 +115,13 @@ def publish(network, store, *, access_index=None, runner=run_playbook, engine=No
         previous = state.get('publication', {})
         if previous and previous['base_url'] != hosting.base_url:
             raise DeploymentError('Changing an existing publication URL requires an explicit migration')
-        selected = dict(previous.get('profiles', {}))
-        selected[credential] = exported['profile_id']
+        selected = {key: item['profile_id'] for key, item in exports.items()}
         profiles, bodies = {}, {}
         for key, profile_id in selected.items():
+            ready_entries(network, state, key)
             directory = store.directory / 'profiles' / profile_id
             manifest = read_private_json(directory / 'manifest.json')
-            if manifest.get('format') != 'xray-json':
+            if digest(manifest) != profile_id or manifest.get('format') != 'xray-json' or manifest['config_revision'] != current:
                 raise StateError('Publication requires full JSON profiles')
             try:
                 verify_files(directory, manifest['files'])
@@ -114,16 +133,7 @@ def publish(network, store, *, access_index=None, runner=run_playbook, engine=No
             bodies[key] = (directory / 'config.json').read_bytes()
             profiles[key] = {'sha256': hashlib.sha256(bodies[key]).hexdigest(), 'headers': headers, 'profile_id': profile_id}
         release_id, source, manifest = save_publication(store.directory / 'publications', hosting, profiles, bodies)
-        generated = prepare_inventory(network, state)
-        inventory = {'all': {'hosts': {hosting.node: generated['all']['hosts'][hosting.node]}}}
-        result = runner(Path(__file__).resolve().parents[2] / 'ansible/publish.yml', inventory,
-                        {'vpnctl_publication_source': str(source), 'vpnctl_publication_id': release_id,
-                         'vpnctl_publication_root': REMOTE_ROOT}, store.directory)
-        activation = result.nodes[hosting.node].activation or {}
-        if result.returncode or not activation.get('success') or activation.get('release_id') != release_id:
-            raise DeploymentError('Static publication did not pass activation checks')
-        for key, expected in profiles.items():
-            verify_response(hosting.base_url + '/' + key + '.json', expected)
+        deploy_publication(network, store, state, release_id, source, manifest, runner)
         state['publication'] = {'release_id': release_id, 'base_url': hosting.base_url, 'node': hosting.node,
                                 'profiles': selected, 'config_revision': current}
         store.save(state)
@@ -133,5 +143,56 @@ def publish(network, store, *, access_index=None, runner=run_playbook, engine=No
         atomic_json(url_file, {'url': hosting.base_url + '/' + credential + '.json'})
         report = {'success': True, 'release_id': release_id, 'profile_id': exported['profile_id'],
                   'url_file': str(url_file), 'profile_count': len(profiles), 'happ_verified': False}
+        atomic_json(store.directory / 'publication-result.json', report)
+        return report
+
+
+def restore(network, store, release_id, *, runner=run_playbook):
+    from vpnctl.node_runtime import identity
+
+    try:
+        identity(release_id)
+    except ActivationError:
+        raise StateError('Invalid saved publication ID') from None
+    if network.publication is None:
+        raise DeploymentError('Static publication is not configured')
+    if network.project_id != store.project_id:
+        raise StateError('State belongs to a different project')
+    with store.lock():
+        state = store.read()
+        source = store.directory / 'publications' / release_id
+        manifest = read_private_json(source / 'manifest.json')
+        descriptor = manifest['descriptor']
+        if digest(descriptor) != release_id or descriptor['hosting'] != asdict(network.publication):
+            raise StateError('Saved publication does not match the hosting configuration')
+        try:
+            verify_files(source, manifest['files'])
+        except ActivationError:
+            raise StateError('Saved publication files changed') from None
+        active = {node.id for node in network.nodes if node.role == 'entry' and node.desired_state == 'active'}
+        selected = {}
+        for credential, item in descriptor['profiles'].items():
+            try:
+                identity(item['profile_id'])
+            except ActivationError:
+                raise StateError('Invalid saved profile identity') from None
+            directory = store.directory / 'profiles' / item['profile_id']
+            profile = read_private_json(directory / 'manifest.json')
+            entries = set(profile.get('entries', ()))
+            if digest(profile) != item['profile_id'] or profile['files'].get('config.json') != item['sha256'] or credential not in state['access'] or not entries or not entries <= active or any(
+                    state['nodes'].get(node, {}).get('applied_release') != profile['config_revision'] or state['nodes'][node].get('error') for node in entries):
+                raise DeploymentError('Restore the matching entry releases before rolling back publication')
+            try:
+                verify_files(directory, profile['files'])
+            except ActivationError:
+                raise StateError('Saved profile contents changed') from None
+            if read_private_json(directory / 'headers.json') != item['headers']:
+                raise StateError('Saved profile and publication metadata disagree')
+            selected[credential] = item['profile_id']
+        deploy_publication(network, store, state, release_id, source, manifest, runner)
+        state['publication'] = {'release_id': release_id, 'base_url': network.publication.base_url, 'node': network.publication.node,
+                                'profiles': selected, 'config_revision': None}
+        store.save(state)
+        report = {'success': True, 'release_id': release_id, 'profile_count': len(selected), 'restored': True}
         atomic_json(store.directory / 'publication-result.json', report)
         return report

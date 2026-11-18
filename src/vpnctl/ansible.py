@@ -137,7 +137,7 @@ def run_playbook(
                 "ANSIBLE_LOCAL_TEMP": str((root / "tmp").resolve()),
             }
             try:
-                execution = ansible_runner.run(
+                execution = ansible_runner.interface.init_runner(
                     private_data_dir=str(root.resolve()),
                     project_dir=str(playbook.resolve().parent), playbook=playbook.name,
                     inventory=str((root / "inventory.json").resolve()),
@@ -145,6 +145,9 @@ def run_playbook(
                     quiet=True, verbosity=0, suppress_env_files=True,
                     settings={"suppress_output_file": True, "suppress_ansible_output": True, "job_timeout": timeout},
                 )
+                execution.runner_mode = 'subprocess'
+                execution.config.subprocess_timeout = timeout
+                execution.run()
                 result = RunResult(str(execution.status), execution.rc if execution.rc is not None else 1, results)
             except Exception:
                 raise DeploymentError("Ansible execution failed before returning node results") from None

@@ -129,6 +129,7 @@ def export(network, store, *, access_index=None, output=None, format='xray-json'
         if format == 'xray-json':
             contents['headers.json'] = (json.dumps(happ_headers(network, bundle, updated), sort_keys=True, indent=2) + '\n').encode()
         manifest = {'schema_version': 1, 'format': format, 'config_revision': revision(network, state), 'last_updated': updated,
+                    'entries': sorted(entries),
                     'full_policy': format == 'xray-json', 'http_metadata_required': format == 'xray-json', 'happ_verified': False,
                     'bundle_id': bundle['bundle_id'] if bundle else None,
                     'files': {name: hashlib.sha256(value).hexdigest() for name, value in contents.items()}}

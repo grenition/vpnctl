@@ -62,7 +62,7 @@ class AnsibleTests(unittest.TestCase):
             captured = io.StringIO()
             observed_arguments = []
             observed_events = []
-            actual_run = ansible_runner.run
+            actual_run = ansible_runner.interface.init_runner
 
             def inspect_run(**kwargs):
                 observed_arguments.append({k: v for k, v in kwargs.items() if k != "event_handler"})
@@ -75,7 +75,7 @@ class AnsibleTests(unittest.TestCase):
                 kwargs["event_handler"] = inspect_event
                 return actual_run(**kwargs)
 
-            with patch("vpnctl.ansible.ansible_runner.run", side_effect=inspect_run), redirect_stdout(captured), redirect_stderr(captured):
+            with patch("vpnctl.ansible.ansible_runner.interface.init_runner", side_effect=inspect_run), redirect_stdout(captured), redirect_stderr(captured):
                 result = run_playbook(playbook, generated, {"test_secret": secret, "test_url": url}, state, timeout=30)
             self.assertEqual(result.nodes["entry-1"].status, "success", asdict(result))
             self.assertEqual(result.nodes["exit-1"].status, "failed", asdict(result))
