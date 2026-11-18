@@ -3,10 +3,11 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from vpnctl.bundles import prepare_bundle
 from vpnctl.geodata import GeodataError, parse_sources
-from vpnctl.node_runtime import Runtime, digest, read_json
+from vpnctl.node_runtime import ActivationError, Runtime, digest, read_json
 from vpnctl.node_update import Updater
 from vpnctl.releases import save_release
 from test_activation import FakeService
@@ -101,6 +102,45 @@ class NodeUpdateTests(unittest.TestCase):
         self.assertEqual(list((self.runtime.data / 'downloads').iterdir()), [])
         for kind, contents in before.items():
             self.assertEqual((self.root / 'current/geodata' / (kind + '.dat')).read_bytes(), contents)
+
+    def test_shared_lock_prevents_update_and_unlocked_recovery(self):
+        self.updater.metadata = Mock(side_effect=AssertionError('Must not resolve under another operation'))
+        with self.runtime.lock(), self.assertRaisesRegex(ActivationError, 'lock'):
+            self.updater.run()
+        self.updater.metadata.assert_not_called()
+        with self.assertRaisesRegex(ActivationError, 'lock'):
+            self.runtime.recover()
+        self.assertEqual(self.runtime.current(), self.original)
+
+    def test_failed_start_with_new_bases_restores_previous_pair(self):
+        self.version = 'v2'
+        self.files['geoip'] += b'\x18\x00'
+        restart = self.service.restart
+        def reject_new():
+            restart()
+            if self.runtime.current() != self.original:
+                raise ActivationError('Startup rejected')
+        with patch.object(self.service, 'restart', side_effect=reject_new):
+            result = self.updater.run()
+        self.assertFalse(result['success'])
+        self.assertTrue(result['rollback_succeeded'])
+        self.assertEqual(self.runtime.current(), self.original)
+        self.assertEqual(self.service.restarts, 3)
+        self.assertFalse((self.root / 'transaction.json').exists())
+
+    def test_update_interruption_recovers_before_contacting_source(self):
+        self.version = 'v2'
+        self.files['geoip'] += b'\x18\x00'
+        self.service.crash = True
+        with self.assertRaises(KeyboardInterrupt):
+            self.updater.run()
+        self.assertNotEqual(self.runtime.current(), self.original)
+        self.service.crash = False
+        self.updater.metadata = Mock(side_effect=GeodataError('Unavailable'))
+        with self.assertRaises(GeodataError):
+            self.updater.run()
+        self.assertEqual(self.runtime.current(), self.original)
+        self.assertFalse((self.root / 'transaction.json').exists())
 
 
 if __name__ == '__main__':

@@ -261,6 +261,8 @@ class Runtime:
             self.service.stop()
 
     def recover(self):
+        if not self._locked:
+            raise ActivationError('Recovery requires the shared node lock')
         journal = self.root / 'transaction.json'
         if journal.exists():
             previous = read_json(journal)['previous']

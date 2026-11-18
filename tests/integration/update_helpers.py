@@ -37,9 +37,9 @@ class UpdateProbe:
     def remote(self, *args, **kwargs):
         return self.lab.remote(self.node, *args, **kwargs)
 
-    def publish(self, version):
+    def publish(self, version, *, russian_domain='local.test'):
         sites = MESSAGES['geosite']()
-        sites.entry.add(code='LOCAL').domain.add(type=2, value='local.test')
+        sites.entry.add(code='LOCAL').domain.add(type=2, value=russian_domain)
         sites.entry.add(code='REMOTE').domain.add(type=2, value=version + '.foreign.test')
         ips = MESSAGES['geoip']()
         ips.entry.add(code='LOCAL').cidr.add(ip=bytes([203, 0, 113, 0]), prefix=24)
