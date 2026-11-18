@@ -5,6 +5,7 @@ Description=vpnctl periodic geodata checks
 OnBootSec={{ [vpnctl_geodata_interval | int, 300] | min }}s
 OnUnitActiveSec={{ vpnctl_geodata_interval }}s
 RandomizedDelaySec={{ vpnctl_geodata_jitter }}s
+AccuracySec=1s
 Unit={{ vpnctl_geodata_unit }}.service
 
 [Install]

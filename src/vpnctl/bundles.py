@@ -118,3 +118,28 @@ def prepare_bundle(network, directory: Path, validate, *, metadata=fetch_json, d
             verify_bundle(destination, manifest)
         sync_directory(directory)
     return Bundle(destination, manifest)
+
+
+def collect_bundle(staging: Path, directory: Path, bundle_id: str) -> Bundle:
+    from vpnctl.node_runtime import identity, secure
+
+    candidate = staging / identity(bundle_id)
+    secure(candidate, directory=True)
+    candidate.chmod(0o700)
+    for name in ('geosite.dat', 'geoip.dat', 'manifest.json'):
+        secure(candidate / name)
+        (candidate / name).chmod(0o600)
+    manifest = read_private_json(candidate / 'manifest.json')
+    if manifest.get('bundle_id') != bundle_id or digest({key: value for key, value in manifest.items() if key != 'bundle_id'}) != bundle_id:
+        raise GeodataError('Observed node bundle identity changed')
+    if set(manifest.get('files', {})) != {'geosite', 'geoip'}:
+        raise GeodataError('Observed node bundle requires both files')
+    verify_bundle(candidate, manifest)
+    private_directory(directory)
+    destination = directory / bundle_id
+    if destination.exists():
+        verify_bundle(destination, manifest)
+    else:
+        candidate.rename(destination)
+        sync_directory(directory)
+    return Bundle(destination, manifest)

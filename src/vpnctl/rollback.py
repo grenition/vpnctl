@@ -22,17 +22,20 @@ def rollback(network, store, config_revision, *, runner=run_playbook, engine=Non
         publication_id = state['deployments'][config_revision].get('publication_id')
         if state.get('publication') and not publication_id:
             raise DeploymentError('Rollback has no matching saved publication; no nodes were changed')
-        bundle = None
+        bundles = {}
         releases = {}
         try:
-            if snapshot['bundle_id']:
-                bundle_path = store.directory / 'geodata' / identity(snapshot['bundle_id'])
-                manifest = read_private_json(bundle_path / 'manifest.json')
-                if manifest['bundle_id'] != snapshot['bundle_id'] or digest({key: value for key, value in manifest.items() if key != 'bundle_id'}) != snapshot['bundle_id']:
-                    raise StateError('Saved rollback geodata identity changed')
-                verify_bundle(bundle_path, manifest)
-                bundle = Bundle(bundle_path, manifest)
             for node, release_id in snapshot['releases'].items():
+                bundle = None
+                bundle_id = snapshot.get('bundles', {}).get(node, snapshot['bundle_id'])
+                if bundle_id:
+                    bundle_path = store.directory / 'geodata' / identity(bundle_id)
+                    manifest = read_private_json(bundle_path / 'manifest.json')
+                    if manifest['bundle_id'] != bundle_id or digest({key: value for key, value in manifest.items() if key != 'bundle_id'}) != bundle_id:
+                        raise StateError('Saved rollback geodata identity changed')
+                    verify_bundle(bundle_path, manifest)
+                    bundle = Bundle(bundle_path, manifest)
+                bundles[node] = bundle
                 directory = store.directory / 'releases' / identity(release_id)
                 manifest = read_private_json(directory / 'manifest.json')
                 if digest(manifest) != release_id or manifest['config_revision'] != config_revision:
@@ -55,8 +58,9 @@ def rollback(network, store, config_revision, *, runner=run_playbook, engine=Non
                                 for node, value in preflight.nodes.items()}}
             atomic_json(store.directory / 'rollback-result.json', report)
             return report
-        report = activate_releases(target, store, config_revision, generated, releases, bundle, playbooks, runner,
-                                   prepare=False, credentials=set(snapshot['access']), report_name='rollback-result.json')
+        report = activate_releases(target, store, config_revision, generated, releases, None, playbooks, runner,
+                                   prepare=False, credentials=set(snapshot['access']), report_name='rollback-result.json',
+                                   operation='rollback', bundles=bundles)
         if report['success']:
             state = store.read()
             state['active_deployment'] = config_revision

@@ -78,27 +78,37 @@ link=root/'.next';link.unlink(missing_ok=True);link.symlink_to(version);os.repla
                                 metadata=self.metadata.__getitem__, download=download)
         return release, bundle
 
-    def activate(self, release, bundle):
+    def activate(self, release, bundle, *, operation='apply', observed_directory=''):
         return self.probe.play('lab-activation.yml', {
             'vpnctl_release_root': self.root, 'vpnctl_release_data': self.data, 'vpnctl_release_unit': self.unit,
             'vpnctl_release_source': str(release.path), 'vpnctl_release_id': release.id, 'vpnctl_release_updates': True,
             'vpnctl_release_bundle': {'id': bundle.manifest['bundle_id'], 'path': str(bundle.path)},
+            'vpnctl_release_package_id': self.package[0], 'vpnctl_release_operation': operation,
+            'vpnctl_release_observed_directory': str(observed_directory),
+        }, nodes=[self.node])
+
+    def install_updater(self, *, start_timer):
+        package, path = self.package
+        self.probe.play('geodata.yml', {
+            'vpnctl_geodata_enabled': True, 'vpnctl_geodata_interval': 60, 'vpnctl_geodata_jitter': 0,
+            'vpnctl_geodata_root': self.root, 'vpnctl_geodata_data': self.data,
+            'vpnctl_geodata_engine_unit': self.unit, 'vpnctl_geodata_unit': self.unit + '-update',
+            'vpnctl_geodata_package_id': package, 'vpnctl_geodata_package_source': str(path),
+            'vpnctl_geodata_start_timer': start_timer,
         }, nodes=[self.node])
 
     def start(self):
+        self.close()
+        self.remote('sudo', 'rm', '-f', self.root + '/current', self.root + '/geodata-control.json', self.root + '/transaction.json')
+        self.package = build_package(self.lab.store.directory / 'node-tools')
+        self.install_updater(start_timer=False)
         self.publish('v1')
         release, bundle = self.prepare()
         self.activate(release, bundle)
         self.remote('sudo', 'systemd-run', '--unit=' + self.unit + '-source', '--collect', '--property=User=vpnxray',
                     '/usr/bin/python3', '-m', 'http.server', str(self.port), '--bind', '127.0.0.1',
                     '--directory', self.data + '/provider')
-        package, path = build_package(self.lab.store.directory / 'node-tools')
-        self.probe.play('geodata.yml', {
-            'vpnctl_geodata_enabled': True, 'vpnctl_geodata_interval': 60, 'vpnctl_geodata_jitter': 0,
-            'vpnctl_geodata_root': self.root, 'vpnctl_geodata_data': self.data,
-            'vpnctl_geodata_engine_unit': self.unit, 'vpnctl_geodata_unit': self.unit + '-update',
-            'vpnctl_geodata_package_id': package, 'vpnctl_geodata_package_source': str(path),
-        }, nodes=[self.node])
+        self.install_updater(start_timer=True)
         return release, bundle
 
     def current(self):

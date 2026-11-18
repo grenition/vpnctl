@@ -6,3 +6,4 @@ vpnctl_geodata_root: /etc/vpnctl
 vpnctl_geodata_data: /var/lib/vpnctl
 vpnctl_geodata_engine_unit: vpnctl-xray
 vpnctl_geodata_unit: vpnctl-geodata
+vpnctl_geodata_start_timer: true

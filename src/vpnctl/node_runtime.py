@@ -1,5 +1,6 @@
 import argparse
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
@@ -218,6 +219,30 @@ class Runtime:
             raise ActivationError('Invalid active pair')
         return pair
 
+    def control(self):
+        path = self.root / 'geodata-control.json'
+        value = read_json(path) if path.exists() else {'hold': False, 'reason': None, 'updated_at': None}
+        if type(value.get('hold')) is not bool:
+            raise ActivationError('Invalid geodata hold state')
+        return value
+
+    def observed(self):
+        control = self.control()
+        return {'geodata_hold': control['hold'], 'geodata_updated_at': control.get('updated_at')}
+
+    def resume(self, expected_release=None):
+        with self.lock():
+            self.recover()
+            pair = self.current()
+            if pair is None:
+                raise ActivationError('No active release to resume')
+            if expected_release is not None and pair['release_id'] != identity(expected_release):
+                raise ActivationError('Active release differs from the requested resume target')
+            control = self.control()
+            changed = control['hold']
+            write_json(self.root / 'geodata-control.json', control | {'hold': False, 'reason': None})
+            return {'success': True, 'changed': changed, **pair, **self.observed()}
+
     def point(self, pair):
         current = self.root / 'current'
         if pair is None:
@@ -265,21 +290,28 @@ class Runtime:
             raise ActivationError('Recovery requires the shared node lock')
         journal = self.root / 'transaction.json'
         if journal.exists():
-            previous = read_json(journal)['previous']
-            self.restore(previous)
+            transaction = read_json(journal)
+            self.restore(transaction['previous'])
+            if 'previous_control' in transaction:
+                write_json(self.root / 'geodata-control.json', transaction['previous_control'])
             journal.unlink()
             sync(self.root)
 
-    def activate(self, release_id, bundle_id=None, candidate=None):
+    def activate(self, release_id, bundle_id=None, candidate=None, *, operation='apply'):
         with self.lock():
-            return self.activate_locked(release_id, bundle_id, candidate)
+            return self.activate_locked(release_id, bundle_id, candidate, operation=operation)
 
-    def activate_locked(self, release_id, bundle_id=None, candidate=None):
+    def activate_locked(self, release_id, bundle_id=None, candidate=None, *, operation='apply'):
         if not self._locked:
             raise ActivationError('Activation requires the shared node lock')
+        if operation not in ('apply', 'update', 'rollback'):
+            raise ActivationError('Invalid activation operation')
         self.recover()
         journal = self.root / 'transaction.json'
         previous = self.current()
+        previous_control = self.control()
+        if operation == 'update' and previous_control['hold']:
+            raise ActivationError('Geodata updates are held after explicit rollback')
         pair = {'release_id': release_id, 'bundle_id': bundle_id}
         if candidate is not None:
             candidate = Path(candidate).absolute()
@@ -292,22 +324,41 @@ class Runtime:
                 candidate.rename(destination)
                 sync(destination.parent)
         release, manifest, geodata = self.release(**pair)
+        if operation == 'apply' and previous and previous['bundle_id'] and bundle_id:
+            if manifest.get('geodata_updates'):
+                try:
+                    from vpnctl.node_geodata import retained_bundle
+                except ImportError:
+                    raise ActivationError('Geodata-aware activation requires the installed node package') from None
+                pair['bundle_id'] = retained_bundle(self, release, previous, bundle_id, previous_control['hold'])
+                release, manifest, geodata = self.release(**pair)
+            elif previous_control['hold'] and pair['bundle_id'] != previous['bundle_id']:
+                raise ActivationError('Apply cannot replace held geodata without its source policy')
+        control = dict(previous_control)
+        if previous is None or pair['bundle_id'] != previous['bundle_id']:
+            control['updated_at'] = datetime.now(timezone.utc).isoformat()
+        if operation == 'rollback':
+            control.update(hold=True, reason='explicit-rollback')
         if pair == previous:
             try:
                 self.service.healthy(release, manifest, geodata)
-                return {'success': True, 'changed': False, **pair}
+                if control != previous_control:
+                    write_json(self.root / 'geodata-control.json', control)
+                return {'success': True, 'changed': control != previous_control, **pair, **self.observed()}
             except ActivationError:
                 pass
         self.save_pair(pair, release, geodata)
-        write_json(journal, {'previous': previous, 'candidate': pair})
+        write_json(journal, {'previous': previous, 'candidate': pair, 'previous_control': previous_control})
         try:
             self.point(pair)
+            write_json(self.root / 'geodata-control.json', control)
             self.service.restart()
             self.service.healthy(release, manifest, geodata)
         except (ActivationError, OSError, ValueError, KeyError, TypeError):
             restored = False
             try:
                 self.restore(previous)
+                write_json(self.root / 'geodata-control.json', previous_control)
                 restored = True
             except (ActivationError, OSError, ValueError, KeyError, TypeError):
                 pass
@@ -317,7 +368,7 @@ class Runtime:
                 journal.unlink()
                 sync(self.root)
             return result
-        result = {'success': True, 'changed': True, **pair}
+        result = {'success': True, 'changed': True, **pair, **self.observed()}
         write_json(self.root / 'status.json', result)
         journal.unlink()
         sync(self.root)
@@ -330,12 +381,22 @@ def main(argv=None):
     parser.add_argument('--data', type=Path, default=Path('/var/lib/vpnctl'))
     parser.add_argument('--engine', type=Path, required=True)
     parser.add_argument('--unit', default='vpnctl-xray')
-    parser.add_argument('release_id')
+    parser.add_argument('release_id', nargs='?')
     parser.add_argument('--bundle-id')
     parser.add_argument('--candidate', type=Path)
+    parser.add_argument('--expected-release')
+    operations = parser.add_mutually_exclusive_group()
+    operations.add_argument('--rollback', action='store_true')
+    operations.add_argument('--resume-geodata', action='store_true')
     args = parser.parse_args(argv)
+    if not args.resume_geodata and args.release_id is None:
+        parser.error('release_id is required for activation')
+    if args.resume_geodata and (args.release_id or args.candidate or args.bundle_id):
+        parser.error('resume does not accept a release or bundle')
     try:
-        result = Runtime(args.root, args.data, Service(args.engine, args.unit)).activate(args.release_id, args.bundle_id, args.candidate)
+        runtime = Runtime(args.root, args.data, Service(args.engine, args.unit))
+        result = runtime.resume(args.expected_release) if args.resume_geodata else runtime.activate(
+            args.release_id, args.bundle_id, args.candidate, operation='rollback' if args.rollback else 'apply')
     except (ActivationError, OSError, KeyError, TypeError, ValueError):
         result = {'success': False, 'error': 'Node activation failed; inspect the saved node transaction'}
     print(json.dumps(result, sort_keys=True))

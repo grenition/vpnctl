@@ -88,3 +88,4 @@
         enabled: true
         daemon_reload: true
         state: "{{ 'restarted' if vpnctl_geodata_units.changed else 'started' }}"
+      when: vpnctl_geodata_start_timer | bool

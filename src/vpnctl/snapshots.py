@@ -37,15 +37,28 @@ def save_snapshot(store, network, state, config_revision, releases, bundle, inve
         previous = read_private_json(path)
         previous.setdefault('cli_version', '0.1.0')
         current = json.loads(json.dumps(snapshot))
-        if {key: value for key, value in previous.items() if key != 'administration'} != {key: value for key, value in current.items() if key != 'administration'}:
+        variable = {'administration', 'bundle_id', 'bundles'}
+        if {key: value for key, value in previous.items() if key not in variable} != {key: value for key, value in current.items() if key not in variable}:
             raise StateError('Saved deployment snapshot differs from its configuration revision')
         if previous['administration'] != current['administration']:
-            atomic_json(path, snapshot)
+            atomic_json(path, previous | {'administration': snapshot['administration']})
     else:
         atomic_json(path, snapshot)
     current = store.read()
     current.setdefault('deployments', {}).setdefault(config_revision, {'verified': False, 'publication_id': None})
     store.save(current)
+
+
+def verify_snapshot(store, config_revision):
+    state = store.read()
+    if not state['deployments'][config_revision]['verified']:
+        path = store.directory / 'deployments' / (config_revision + '.json')
+        snapshot = read_private_json(path)
+        snapshot['bundles'] = {node: state['nodes'][node]['active_geodata'] for node in snapshot['releases']}
+        atomic_json(path, snapshot)
+    state['deployments'][config_revision]['verified'] = True
+    state['active_deployment'] = config_revision
+    store.save(state)
 
 
 def load_snapshot(store, config_revision):
@@ -63,4 +76,6 @@ def load_snapshot(store, config_revision):
         raise StateError('Saved deployment identity changed')
     if set(snapshot['releases']) != {node.id for node in network.nodes}:
         raise StateError('Saved deployment is missing node releases')
+    if 'bundles' in snapshot and set(snapshot['bundles']) != set(snapshot['releases']):
+        raise StateError('Saved deployment is missing observed node bundles')
     return network, snapshot

@@ -1,13 +1,18 @@
 from dataclasses import replace
 from pathlib import Path
+import json
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
 import uuid
 
+import test_bundles
+
 from vpnctl.ansible import DeploymentError, NodeResult, RunResult
 from vpnctl.deployment import apply
 from vpnctl.network import Check, Failover, SSH
+from vpnctl.rollback import rollback
 from vpnctl.state import StateStore
 from test_xray import xray_network
 
@@ -100,6 +105,43 @@ class DeploymentTests(unittest.TestCase):
             self.deploy()
         self.assertEqual(self.store.path.read_bytes(), original)
         self.assertFalse(self.calls)
+
+    def test_snapshot_records_observed_bundle_instead_of_requested_bundle(self):
+        source = test_bundles.BundleTests()
+        source.setUp()
+        self.network = replace(self.network, geodata=source.sources)
+        requested = source.prepare(self.store.directory / 'geodata', self.network)
+        source.files['geoip'] += b'\x18\x00'
+        entry_bundle = source.prepare(self.root / 'node-bundles', self.network)
+        source.files['geoip'] += b'\x18\x00'
+        exit_bundle = source.prepare(self.root / 'node-bundles', self.network)
+        bundles = {'entry-1': entry_bundle, 'exit-1': exit_bundle}
+        def runner(playbook, inventory, variables, directory):
+            if playbook.name == 'rollback-preflight.yml':
+                return RunResult('successful', 0, {node: NodeResult(status='success') for node in inventory['all']['hosts']})
+            result = self.runner(playbook, inventory, variables, directory)
+            if playbook.name == 'apply.yml':
+                node = next(iter(result.nodes))
+                active = bundles[node]
+                if variables['vpnctl_release_operation'] == 'rollback':
+                    self.assertEqual(variables['vpnctl_release_bundle']['id'], active.manifest['bundle_id'])
+                result.nodes[node].activation.update(bundle_id=active.manifest['bundle_id'], geodata_hold=True,
+                                                     geodata_updated_at='2026-11-19T00:00:00+00:00')
+                shutil.copytree(active.path, Path(variables['vpnctl_release_observed_directory']) / active.manifest['bundle_id'])
+            return result
+        with patch('vpnctl.xray.validate_config'), patch('vpnctl.deployment.prepare_bundle', return_value=requested):
+            first = apply(self.network, self.store, public_key=self.key, admin_cidrs=['192.0.2.0/24'], runner=runner)
+            self.assertTrue(first['success'])
+            snapshot_path = self.store.directory / 'deployments' / (first['config_revision'] + '.json')
+            snapshot = snapshot_path.read_bytes()
+            second = apply(self.network, self.store, public_key=self.key, admin_cidrs=['192.0.2.0/24'], runner=runner)
+            self.assertTrue(second['success'])
+            self.assertEqual(snapshot_path.read_bytes(), snapshot)
+            self.assertTrue(rollback(self.network, self.store, first['config_revision'], runner=runner)['success'])
+        self.assertEqual(json.loads(snapshot)['bundles'], {node: bundle.manifest['bundle_id'] for node, bundle in bundles.items()})
+        for node_id, node in self.store.read()['nodes'].items():
+            self.assertEqual(node['active_geodata'], bundles[node_id].manifest['bundle_id'])
+            self.assertTrue(node['geodata_hold'])
 
 
 if __name__ == '__main__':

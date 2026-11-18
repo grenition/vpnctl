@@ -142,6 +142,70 @@ class NodeUpdateTests(unittest.TestCase):
         self.assertEqual(self.runtime.current(), self.original)
         self.assertFalse((self.root / 'transaction.json').exists())
 
+    def test_apply_keeps_autonomous_bases_and_rollback_holds_until_resume(self):
+        self.version = 'v2'
+        self.files['geoip'] += b'\x18\x00'
+        updated = self.updater.run()
+        kept = self.runtime.activate(**self.original)
+        self.assertEqual(kept['bundle_id'], updated['bundle_id'])
+        self.assertFalse(kept['changed'])
+        rollback = self.runtime.activate(**self.original, operation='rollback')
+        self.assertTrue(rollback['geodata_hold'])
+        self.assertEqual(self.runtime.current(), self.original)
+        held = self.updater.run()
+        self.assertEqual(held['skipped'], 'held-after-rollback')
+        self.assertEqual(self.runtime.current(), self.original)
+        reapplied = self.runtime.activate(self.release.id, updated['bundle_id'])
+        self.assertEqual(reapplied['bundle_id'], self.original['bundle_id'])
+        self.assertTrue(reapplied['geodata_hold'])
+        before = self.service.restarts
+        self.assertTrue(self.runtime.resume()['changed'])
+        self.assertEqual(self.service.restarts, before)
+        self.assertFalse(self.runtime.resume()['changed'])
+        self.assertEqual(self.updater.run()['bundle_id'], updated['bundle_id'])
+
+    def test_changed_policy_revalidates_newer_bases_without_downgrading(self):
+        self.version = 'v2'
+        self.files['geoip'] += b'\x18\x00'
+        self.updater.run()
+        policy = replace(self.network.policy, foreign_domains=('extra.test',))
+        source = replace(self.network.geodata.geosite, categories={'russian': (), 'foreign': ('remote',)})
+        network = replace(self.network, policy=policy, geodata=replace(self.network.geodata, geosite=source))
+        self.version = 'v1'
+        self.files = fixtures()
+        stale = prepare_bundle(network, self.root / 'cache', lambda _: None,
+                               metadata=self.metadata, download=self.download)
+        self.updater.promote(stale)
+        release = save_release(self.root / 'releases', {}, {}, engine_version='26.11.9',
+                               config_revision='b' * 64, policy_revision=digest(asdict(policy)),
+                               health=self.release.manifest['health'], geodata_required=True, updates=network.canonical())
+        result = self.runtime.activate(release.id, stale.manifest['bundle_id'])
+        self.assertTrue(result['success'])
+        actual = read_json(self.root / 'current/geodata/manifest.json')
+        self.assertEqual(actual['policy_revision'], digest(asdict(policy)))
+        self.assertTrue(all(item['version'] == 'v2' for item in actual['files'].values()))
+        self.assertTrue((self.root / 'current/geodata/geoip.dat').read_bytes().endswith(b'\x18\x00'))
+
+    def test_interrupted_rollback_recovers_previous_hold_state(self):
+        self.version = 'v2'
+        self.files['geoip'] += b'\x18\x00'
+        self.updater.run()
+        previous = self.runtime.current()
+        self.service.crash = True
+        with self.assertRaises(KeyboardInterrupt):
+            self.runtime.activate(**self.original, operation='rollback')
+        self.assertTrue(self.runtime.control()['hold'])
+        self.service.crash = False
+        self.runtime.resume(expected_release=previous['release_id'])
+        self.assertEqual(self.runtime.current(), previous)
+        self.assertFalse(self.runtime.control()['hold'])
+
+    def test_resume_rejects_a_different_release_without_clearing_hold(self):
+        self.runtime.activate(**self.original, operation='rollback')
+        with self.assertRaisesRegex(ActivationError, 'differs'):
+            self.runtime.resume(expected_release='c' * 64)
+        self.assertTrue(self.runtime.control()['hold'])
+
 
 if __name__ == '__main__':
     unittest.main()

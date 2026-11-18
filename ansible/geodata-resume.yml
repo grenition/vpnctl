@@ -1,0 +1,29 @@
+---
+- name: Explicitly resume autonomous geodata promotion
+  hosts: all
+  become: true
+  gather_facts: false
+  vars_files:
+    - roles/vpnctl_base/defaults/main.yml
+    - roles/vpnctl_release/defaults/main.yml
+  tasks:
+    - name: Resume geodata under node lock
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ vpnctl_release_root }}/node_runtime.py"
+          - --root
+          - "{{ vpnctl_release_root }}"
+          - --data
+          - "{{ vpnctl_release_data }}"
+          - --engine
+          - "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray"
+          - --unit
+          - "{{ vpnctl_release_unit }}"
+          - --resume-geodata
+          - --expected-release
+          - "{{ vpnctl_geodata_expected_release }}"
+      register: vpnctl_geodata_resume
+      no_log: false
+      changed_when: (vpnctl_geodata_resume.stdout | from_json).changed | default(false)
+      failed_when: vpnctl_geodata_resume.rc != 0

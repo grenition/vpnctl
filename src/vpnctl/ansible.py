@@ -79,13 +79,18 @@ def run_playbook(
     def event_handler(event: dict) -> bool:
         data = event.get('event_data', {})
         host = data.get('host')
-        if host in results and data.get('task', '').endswith(('Activate validated release under node lock', 'Activate validated publication under node lock')):
+        if host in results and data.get('task', '').endswith(('Activate validated release under node lock', 'Activate validated publication under node lock',
+                                                          'Resume geodata under node lock')):
             try:
                 result = json.loads(data.get('res', {}).get('stdout', ''))
-                safe = {key: result[key] for key in ('success', 'changed', 'rollback_succeeded') if type(result.get(key)) is bool}
+                safe = {key: result[key] for key in ('success', 'changed', 'rollback_succeeded', 'geodata_hold') if type(result.get(key)) is bool}
                 for key in ('release_id', 'bundle_id'):
                     if isinstance(result.get(key), str) and re.fullmatch(r'[0-9a-f]{64}', result[key]):
                         safe[key] = result[key]
+                if result.get('bundle_id') is None:
+                    safe['bundle_id'] = None
+                if isinstance(result.get('geodata_updated_at'), str) and re.fullmatch(r'[0-9T:+.Z-]{1,40}', result['geodata_updated_at']):
+                    safe['geodata_updated_at'] = result['geodata_updated_at']
                 results[host].activation = safe
             except (ValueError, TypeError, AttributeError):
                 pass

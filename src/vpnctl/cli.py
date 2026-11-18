@@ -28,6 +28,11 @@ def main(argv: list[str] | None = None) -> int:
     rollback_parser = commands.add_parser('rollback', help='Restore a verified saved deployment and its publication')
     rollback_parser.add_argument('revision')
     rollback_parser.add_argument('--json', action='store_true')
+    geodata = commands.add_parser('geodata', help='Control autonomous node geodata updates')
+    geodata_commands = geodata.add_subparsers(dest='geodata_command', required=True)
+    geodata_resume = geodata_commands.add_parser('resume', help='Explicitly release geodata holds after rollback')
+    geodata_resume.add_argument('--node', action='append', help='Resume this node; repeat for multiple nodes (default: all active nodes)')
+    geodata_resume.add_argument('--json', action='store_true')
     access = commands.add_parser("access", help="Issue and export saved client access")
     access_commands = access.add_subparsers(dest="access_command", required=True)
     access_issue = access_commands.add_parser("issue", help="Save new access before deployment")
@@ -57,6 +62,16 @@ def main(argv: list[str] | None = None) -> int:
             network = load_network(args.network)
             StateStore(args.state_dir, network.project_id).initialize()
             print("Initialized state for a new network.")
+        elif args.command == 'geodata':
+            from vpnctl.geodata_operations import resume
+            network = load_network(args.network)
+            report = resume(network, StateStore(args.state_dir, network.project_id), nodes=args.node)
+            if args.json:
+                print(json.dumps(report, indent=2))
+            else:
+                for node, result in report['nodes'].items():
+                    print(f"{node}: {'geodata hold released' if result['success'] else result['error']}")
+            return 0 if report['success'] else 1
         elif args.command == "access":
             from vpnctl.access import issue
             network = load_network(args.network)

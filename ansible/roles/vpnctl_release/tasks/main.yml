@@ -5,6 +5,8 @@
       - vpnctl_release_id is match('^[0-9a-f]{64}$')
       - vpnctl_release_source | length > 0
       - vpnctl_release_bundle | length == 0 or vpnctl_release_bundle.id is match('^[0-9a-f]{64}$')
+      - vpnctl_release_package_id | length == 0 or vpnctl_release_package_id is match('^[0-9a-f]{64}$')
+      - vpnctl_release_operation in ['apply', 'rollback']
     quiet: true
 
 - name: Create runtime directories
@@ -89,14 +91,32 @@
     - name: Activate validated release under node lock
       ansible.builtin.command:
         argv: >-
-          {{ ['python3', vpnctl_release_root + '/node_runtime.py', '--root', vpnctl_release_root,
+          {{ (['/usr/local/lib/vpnctl/node/venv/bin/python', '-m', 'vpnctl.node_activate'] if vpnctl_release_package_id
+              else ['python3', vpnctl_release_root + '/node_runtime.py'])
+             + ['--root', vpnctl_release_root,
               '--data', vpnctl_release_data, '--engine', '/usr/local/lib/vpnctl/xray/' + vpnctl_base_xray_version + '/xray',
               '--unit', vpnctl_release_unit, '--candidate', vpnctl_release_staging.path, vpnctl_release_id]
-             + (['--bundle-id', vpnctl_release_bundle.id] if vpnctl_release_bundle | length > 0 else []) }}
+             + (['--bundle-id', vpnctl_release_bundle.id] if vpnctl_release_bundle | length > 0 else [])
+             + (['--rollback'] if vpnctl_release_operation == 'rollback' else []) }}
+      environment:
+        PYTHONPATH: "{{ '/usr/local/lib/vpnctl/node/' + vpnctl_release_package_id + '.zip' if vpnctl_release_package_id else '' }}"
       register: vpnctl_release_activation
       no_log: false
       changed_when: (vpnctl_release_activation.stdout | from_json).changed | default(false)
       failed_when: vpnctl_release_activation.rc != 0
+
+    - name: Collect the actual geodata bundle for the deployment snapshot
+      ansible.builtin.fetch:
+        src: "{{ vpnctl_release_data }}/geodata/{{ (vpnctl_release_activation.stdout | from_json).bundle_id }}/{{ item }}"
+        dest: "{{ vpnctl_release_observed_directory }}/{{ (vpnctl_release_activation.stdout | from_json).bundle_id }}/{{ item }}"
+        flat: true
+      loop: [geosite.dat, geoip.dat, manifest.json]
+      when:
+        - vpnctl_release_observed_directory | length > 0
+        - (vpnctl_release_activation.stdout | from_json).bundle_id | default('', true) | length > 0
+        - (vpnctl_release_activation.stdout | from_json).bundle_id != vpnctl_release_bundle.id | default('')
+      no_log: true
+      changed_when: false
 
   always:
     - name: Remove unpromoted candidate

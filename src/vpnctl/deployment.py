@@ -1,20 +1,22 @@
 from dataclasses import asdict
-from datetime import datetime, timezone
 from ipaddress import ip_address, ip_interface, ip_network
 import json
 from pathlib import Path
 import socket
+import tempfile
 from urllib.parse import urlsplit
 
 from vpnctl.ansible import DeploymentError, NodeResult, RunResult, inventory, run_playbook
 from vpnctl.access import record_activation
 from vpnctl.builtin_adapters import registry
-from vpnctl.bundles import digest, prepare_bundle
+from vpnctl.bundles import collect_bundle, digest, prepare_bundle
+from vpnctl.errors import VpnctlError
+from vpnctl.node_runtime import ActivationError
 from vpnctl.network import SSH
 from vpnctl.node_package import build_package
 from vpnctl.releases import save_release
 from vpnctl.revisions import record_result, revision, stage_desired
-from vpnctl.snapshots import save_snapshot
+from vpnctl.snapshots import save_snapshot, verify_snapshot
 from vpnctl.state import atomic_json
 
 
@@ -119,15 +121,12 @@ def apply(network, store, *, public_key=None, admin_cidrs=(), playbooks=None, en
         save_snapshot(store, network, state, desired, releases, bundle, generated)
         report = activate_releases(network, store, desired, generated, releases, bundle, playbooks, runner)
         if report['success']:
-            state = store.read()
-            state['deployments'][desired]['verified'] = True
-            state['active_deployment'] = desired
-            store.save(state)
+            verify_snapshot(store, desired)
         return report
 
 
 def activate_releases(network, store, desired, generated, releases, bundle, playbooks, runner, *,
-                      prepare=True, credentials=None, report_name='apply-result.json'):
+                      prepare=True, credentials=None, report_name='apply-result.json', operation='apply', bundles=None):
     package = build_package(store.directory / 'node-tools') if any(item.manifest.get('geodata_updates') for item in releases.values()) else None
     stage_desired(store, network, desired)
     report = {'config_revision': desired, 'nodes': {}, 'success': True}
@@ -141,6 +140,8 @@ def activate_releases(network, store, desired, generated, releases, bundle, play
         dependencies = {connection.node for connection in network.connections if node.id in connection.sources}
         error = None
         outcome = {}
+        observed = {}
+        selected_bundle = (bundles or {}).get(node.id, bundle)
         one = {'all': {'hosts': {node.id: generated['all']['hosts'][node.id]}}}
         if dependencies - ready:
             error = 'A required exit did not pass activation checks'
@@ -155,25 +156,39 @@ def activate_releases(network, store, desired, generated, releases, bundle, play
                 state['nodes'][node.id]['admin_user'] = 'vpnadmin'
                 store.save(state)
                 variables = {'vpnctl_release_source': str(releases[node.id].path), 'vpnctl_release_id': releases[node.id].id,
-                             'vpnctl_release_updates': bool(releases[node.id].manifest.get('geodata_updates'))}
-                if bundle:
-                    variables['vpnctl_release_bundle'] = {'id': bundle.manifest['bundle_id'], 'path': str(bundle.path)}
-                activation = invoke('apply.yml', one, variables)
-                outcome['activate'] = asdict(activation.nodes[node.id])
-                observed = activation.nodes[node.id].activation or {}
-                if activation.returncode or not observed.get('success') or observed.get('release_id') != releases[node.id].id:
-                    error = 'Node activation or path verification failed'
-                else:
+                             'vpnctl_release_updates': bool(releases[node.id].manifest.get('geodata_updates')),
+                             'vpnctl_release_operation': operation}
+                timer = {'vpnctl_geodata_enabled': variables['vpnctl_release_updates']}
+                if timer['vpnctl_geodata_enabled']:
+                    timer.update(vpnctl_geodata_package_id=package[0], vpnctl_geodata_package_source=str(package[1]),
+                                 vpnctl_geodata_interval=network.geodata.update_interval_seconds,
+                                 vpnctl_geodata_jitter=network.geodata.update_jitter_seconds)
+                    setup = invoke('geodata.yml', one, timer | {'vpnctl_geodata_start_timer': False})
+                    outcome['geodata_runtime'] = asdict(setup.nodes[node.id])
+                    if setup.returncode:
+                        error = 'Geodata runtime installation failed'
+                    variables['vpnctl_release_package_id'] = package[0]
+                if selected_bundle:
+                    variables['vpnctl_release_bundle'] = {'id': selected_bundle.manifest['bundle_id'], 'path': str(selected_bundle.path)}
+                if error is None:
+                    with tempfile.TemporaryDirectory(prefix='.observed-', dir=store.directory) as temporary:
+                        variables['vpnctl_release_observed_directory'] = temporary
+                        activation = invoke('apply.yml', one, variables)
+                        outcome['activate'] = asdict(activation.nodes[node.id])
+                        observed = activation.nodes[node.id].activation or {}
+                        if activation.returncode or not observed.get('success') or observed.get('release_id') != releases[node.id].id:
+                            error = 'Node activation or path verification failed'
+                        elif selected_bundle and observed.get('bundle_id') != selected_bundle.manifest['bundle_id']:
+                            try:
+                                collect_bundle(Path(temporary), store.directory / 'geodata', observed.get('bundle_id'))
+                            except (VpnctlError, ActivationError, OSError, ValueError, KeyError, TypeError):
+                                error = 'Active geodata snapshot could not be verified'
+                if error is None:
                     firewall = invoke('firewall.yml', one, {})
                     outcome['firewall'] = asdict(firewall.nodes[node.id])
                     if firewall.returncode:
                         error = 'Firewall reconciliation failed after activation'
                     else:
-                        timer = {'vpnctl_geodata_enabled': bool(releases[node.id].manifest.get('geodata_updates'))}
-                        if timer['vpnctl_geodata_enabled']:
-                            timer.update(vpnctl_geodata_package_id=package[0], vpnctl_geodata_package_source=str(package[1]),
-                                         vpnctl_geodata_interval=network.geodata.update_interval_seconds,
-                                         vpnctl_geodata_jitter=network.geodata.update_jitter_seconds)
                         update = invoke('geodata.yml', one, timer)
                         outcome['geodata_timer'] = asdict(update.nodes[node.id])
                         if update.returncode:
@@ -182,8 +197,8 @@ def activate_releases(network, store, desired, generated, releases, bundle, play
         if success:
             ready.add(node.id)
         record_result(store, node.id, desired, observed_release=desired if success else None, path_verified=success, error=error,
-                      geodata={'bundle_id': bundle.manifest['bundle_id'], 'updated_at': datetime.now(timezone.utc).isoformat(), 'hold': False}
-                      if success and bundle else None)
+                      geodata={'bundle_id': observed.get('bundle_id'), 'updated_at': observed.get('geodata_updated_at'),
+                               'hold': observed.get('geodata_hold', False)} if success else None)
         state = store.read()
         if success:
             state['nodes'][node.id]['node_release'] = releases[node.id].id

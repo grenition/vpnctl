@@ -5,3 +5,6 @@ vpnctl_release_unit: vpnctl-xray
 vpnctl_release_runtime_source: "{{ playbook_dir }}/../src/vpnctl/node_runtime.py"
 vpnctl_release_bundle: {}
 vpnctl_release_updates: false
+vpnctl_release_package_id: ""
+vpnctl_release_operation: apply
+vpnctl_release_observed_directory: ""
