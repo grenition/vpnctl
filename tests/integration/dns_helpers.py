@@ -109,6 +109,6 @@ class DNSProbe:
         self.stop_client()
         for node in self.network.nodes:
             self.lab.remote(node.id, 'sudo', 'systemctl', 'stop', 'vpnctl-lab-probe', check=False)
-            self.lab.remote(node.id, 'sudo', 'rm', '-f', '/etc/vpnctl/probe.json', '/etc/vpnctl/probe-client.json', '/etc/vpnctl/probe-ca.crt', check=False)
+            self.lab.remote(node.id, 'sudo', 'rm', '-f', '/etc/vpnctl/probe.json', '/etc/vpnctl/probe-client.json', '/etc/vpnctl/probe-ca.crt', '/etc/vpnctl/probe-resolv.conf', check=False)
             for source in self.lab.variables['vpnctl_base_admin_cidrs']:
                 self.lab.remote(node.id, 'sudo', 'ufw', 'delete', 'allow', 'from', source, 'to', 'any', 'port', str(self.port), 'proto', 'tcp', check=False)

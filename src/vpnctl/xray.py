@@ -98,7 +98,7 @@ class XrayAdapter:
     capabilities = Capabilities(
         roles=frozenset({"entry", "exit", "client"}),
         combinations=frozenset({("vless", "raw", "reality"), ("vless", "tcp", "reality")}),
-        routes=frozenset({"default-deny", "split", "verified-ip", "ipv6-block"}), dns=frozenset({"split-doh"}),
+        routes=frozenset({"default-deny", "split", "verified-ip", "ipv6-block"}), dns=frozenset({"split-doh", "bootstrap", "ttl"}),
         exports=frozenset({"xray-json", "vless-uri"}), platforms=frozenset({"linux"}),
     )
 

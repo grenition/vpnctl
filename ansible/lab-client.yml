@@ -30,6 +30,7 @@
           - --collect
           - --uid=vpnxray
           - --property=UMask=0077
+          - --property=BindReadOnlyPaths=/etc/vpnctl/probe-resolv.conf:/etc/resolv.conf
           - --setenv=SSL_CERT_FILE=/etc/vpnctl/probe-ca.crt
           - "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray"
           - run

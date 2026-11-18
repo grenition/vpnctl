@@ -39,6 +39,14 @@
         mode: "0600"
       when: vpnctl_probe_ca is defined
 
+    - name: Isolate test processes from system DNS
+      ansible.builtin.copy:
+        content: "nameserver 127.0.0.2\noptions timeout:1 attempts:1\n"
+        dest: /etc/vpnctl/probe-resolv.conf
+        owner: root
+        group: root
+        mode: "0644"
+
     - name: Start transient probe process
       ansible.builtin.command:
         argv:
@@ -47,6 +55,7 @@
           - --collect
           - --uid=vpnxray
           - --property=UMask=0077
+          - --property=BindReadOnlyPaths=/etc/vpnctl/probe-resolv.conf:/etc/resolv.conf
           - "--setenv=SSL_CERT_FILE={{ '/etc/vpnctl/probe-ca.crt' if vpnctl_probe_ca is defined else '/etc/ssl/certs/ca-certificates.crt' }}"
           - "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray"
           - run

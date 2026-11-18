@@ -84,7 +84,7 @@ class TunnelTests(unittest.TestCase):
                 client.wait(timeout=10)
             for node in network.nodes:
                 lab.remote(node.id, "sudo", "systemctl", "stop", "vpnctl-lab-probe", check=False)
-                lab.remote(node.id, "sudo", "rm", "-f", "/etc/vpnctl/probe.json", check=False)
+                lab.remote(node.id, "sudo", "rm", "-f", "/etc/vpnctl/probe.json", "/etc/vpnctl/probe-resolv.conf", check=False)
                 for source in variables["vpnctl_probe_sources"]:
                     lab.remote(node.id, "sudo", "ufw", "delete", "allow", "from", source, "to", "any", "port", str(entry.port), "proto", "tcp", check=False)
             client_path.unlink(missing_ok=True)
