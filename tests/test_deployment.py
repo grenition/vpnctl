@@ -7,7 +7,7 @@ import uuid
 
 from vpnctl.ansible import DeploymentError, NodeResult, RunResult
 from vpnctl.deployment import apply
-from vpnctl.network import Check, SSH
+from vpnctl.network import Check, Failover, SSH
 from vpnctl.state import StateStore
 from test_xray import xray_network
 
@@ -72,6 +72,25 @@ class DeploymentTests(unittest.TestCase):
         self.assertFalse(report['success'])
         self.assertEqual(self.calls, [('exit-1', 'prepare.yml')])
         self.assertIn('required exit', report['nodes']['entry-1']['error'])
+
+    def test_new_exit_path_failure_preserves_previously_applied_entry(self):
+        self.assertTrue(self.deploy()['success'])
+        previous = self.store.read()['nodes']['entry-1']['applied_release']
+        self.calls.clear()
+        exit_node = next(node for node in self.network.nodes if node.role == 'exit')
+        service = next(connection for connection in self.network.connections if connection.kind == 'service')
+        self.network = replace(self.network, nodes=self.network.nodes + (replace(exit_node, id='exit-2'),),
+                               connections=self.network.connections + (replace(service, id='second-exit', node='exit-2'),),
+                               checks=self.network.checks + (Check('exit-2', 'foreign', 'http://foreign.test/whoami', {'node': 'foreign'}),),
+                               failover=Failover('http://203.0.113.1/whoami'))
+        self.failure = ('exit-2', 'apply.yml')
+        report = self.deploy()
+        self.assertFalse(report['success'])
+        self.assertTrue(report['nodes']['exit-1']['success'])
+        self.assertEqual(self.calls, [('exit-1', 'prepare.yml'), ('exit-1', 'apply.yml'), ('exit-1', 'firewall.yml'),
+                                     ('exit-2', 'prepare.yml'), ('exit-2', 'apply.yml')])
+        self.assertEqual(self.store.read()['nodes']['entry-1']['applied_release'], previous)
+        self.assertEqual(self.store.read()['access'][self.credential]['status'], 'pending')
 
     def test_missing_checks_fail_before_state_or_nodes_change(self):
         original = self.store.path.read_bytes()

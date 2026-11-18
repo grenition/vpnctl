@@ -86,6 +86,7 @@ class DNSProbe:
         if credential is not None:
             next(item for item in config['outbounds'] if item['tag'] == self.entry.id)['settings']['vnext'][0]['users'][0]['id'] = credential
         self.play('lab-client.yml', {'vpnctl_probe_clients': {'entry-1': config}, 'vpnctl_probe_client_port': self.client_port,
+                                    'vpnctl_probe_ca': str(self.lab.store.directory / 'lab/target.crt'),
                                     'vpnctl_probe_tun': any(item['protocol'] == 'tun' for item in config['inbounds'])})
 
     def stop_client(self):

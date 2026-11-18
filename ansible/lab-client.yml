@@ -22,6 +22,10 @@
       no_log: true
       diff: false
 
+    - name: Prepare the isolated client environment
+      ansible.builtin.include_tasks: tasks/probe-environment.yml
+      when: inventory_hostname in vpnctl_probe_clients
+
     - name: Start transient lab client
       ansible.builtin.command:
         argv:
@@ -32,7 +36,7 @@
           - --property=UMask=0077
           - "--property=AmbientCapabilities={{ 'CAP_NET_ADMIN' if vpnctl_probe_tun | default(false) else '' }}"
           - --property=BindReadOnlyPaths=/etc/vpnctl/probe-resolv.conf:/etc/resolv.conf
-          - --setenv=SSL_CERT_FILE=/etc/vpnctl/probe-ca.crt
+          - "--setenv=SSL_CERT_FILE={{ '/etc/vpnctl/probe-ca.crt' if vpnctl_probe_ca is defined else '/etc/ssl/certs/ca-certificates.crt' }}"
           - "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray"
           - run
           - -config

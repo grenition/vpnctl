@@ -1,0 +1,17 @@
+---
+- name: Install process-scoped test CA
+  ansible.builtin.copy:
+    src: "{{ vpnctl_probe_ca }}"
+    dest: /etc/vpnctl/probe-ca.crt
+    owner: vpnxray
+    group: vpnxray
+    mode: "0600"
+  when: vpnctl_probe_ca is defined
+
+- name: Isolate test processes from system DNS
+  ansible.builtin.copy:
+    content: "nameserver 127.0.0.2\noptions timeout:1 attempts:1\n"
+    dest: /etc/vpnctl/probe-resolv.conf
+    owner: root
+    group: root
+    mode: "0644"
