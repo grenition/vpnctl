@@ -1,6 +1,7 @@
 from dataclasses import asdict, dataclass
 import os
 from pathlib import Path
+import re
 import shlex
 import sys
 import tempfile
@@ -51,6 +52,7 @@ class NodeResult:
     failures: int = 0
     unreachable: int = 0
     skipped: int = 0
+    failed_action: str | None = None
 
 
 @dataclass
@@ -73,6 +75,12 @@ def run_playbook(
     results = {name: NodeResult() for name in hosts}
 
     def event_handler(event: dict) -> bool:
+        if event.get("event") in ("runner_on_failed", "runner_on_unreachable"):
+            data = event.get("event_data", {})
+            host = data.get("host")
+            action = data.get("task_action", "")
+            if host in results:
+                results[host].failed_action = action if isinstance(action, str) and re.fullmatch(r"[a-z_][a-z0-9_.]{0,127}", action) else "unknown"
         if event.get("event") == "playbook_on_stats":
             data = event.get("event_data", {})
             for name, result in results.items():
@@ -85,6 +93,7 @@ def run_playbook(
                     result.status = "failed"
                 elif result.ok or result.skipped:
                     result.status = "success"
+                    result.failed_action = None
         return False
 
     runs = state_dir / "runs"
@@ -101,6 +110,8 @@ def run_playbook(
             environment = {
                 "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}",
                 "ANSIBLE_CONFIG": str(config.resolve()),
+                "ANSIBLE_ROLES_PATH": os.pathsep.join((str(playbook.resolve().parent / "roles"), str(playbook.resolve().parent.parent / ".ansible" / "roles"))),
+                "ANSIBLE_COLLECTIONS_PATH": str(playbook.resolve().parent.parent / ".ansible" / "collections"),
                 "ANSIBLE_CALLBACK_PLUGINS": str(Path(__file__).parent / "callback_plugins"),
                 "ANSIBLE_STDOUT_CALLBACK": "vpnctl_quiet",
                 "ANSIBLE_CALLBACKS_ENABLED": "vpnctl_quiet",

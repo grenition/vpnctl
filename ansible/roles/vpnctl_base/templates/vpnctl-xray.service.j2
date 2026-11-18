@@ -1,0 +1,22 @@
+[Unit]
+Description=vpnctl Xray
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/vpnctl/current/config.json
+
+[Service]
+User=vpnxray
+Group=vpnxray
+ExecStart=/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray run -config /etc/vpnctl/current/config.json
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

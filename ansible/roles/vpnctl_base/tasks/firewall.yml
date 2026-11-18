@@ -1,0 +1,87 @@
+---
+- name: Enable IPv6 firewall management
+  ansible.builtin.lineinfile:
+    path: /etc/default/ufw
+    regexp: ^IPV6=
+    line: IPV6=yes
+
+- name: Create node state directory
+  ansible.builtin.file:
+    path: /var/lib/vpnctl
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Inspect saved managed firewall rules
+  ansible.builtin.stat:
+    path: /var/lib/vpnctl/firewall.json
+  register: vpnctl_base_firewall_state
+
+- name: Read saved managed firewall rules
+  ansible.builtin.slurp:
+    src: /var/lib/vpnctl/firewall.json
+  register: vpnctl_base_firewall_previous
+  when: vpnctl_base_firewall_state.stat.exists
+
+- name: Build desired listener rules
+  ansible.builtin.set_fact:
+    vpnctl_base_firewall_rules: "{{ vpnctl_base_listeners }}"
+    vpnctl_base_firewall_old_rules: >-
+      {{ (vpnctl_base_firewall_previous.content | b64decode | from_json)
+         if vpnctl_base_firewall_state.stat.exists else [] }}
+
+- name: Include administrative sources in desired rules
+  ansible.builtin.set_fact:
+    vpnctl_base_firewall_rules: >-
+      {{ vpnctl_base_firewall_rules + [{'port': vpnctl_base_ssh_port | string, 'proto': 'tcp', 'source': item}] }}
+  loop: "{{ vpnctl_base_admin_cidrs }}"
+
+- name: Allow management before changing the firewall policy
+  community.general.ufw:
+    rule: allow
+    port: "{{ vpnctl_base_ssh_port | string }}"
+    proto: tcp
+    from_ip: "{{ item }}"
+    comment: vpnctl
+  loop: "{{ vpnctl_base_admin_cidrs }}"
+
+- name: Allow desired listeners
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port | string }}"
+    proto: "{{ item.proto }}"
+    from_ip: "{{ item.source }}"
+    comment: vpnctl
+  loop: "{{ vpnctl_base_firewall_rules }}"
+
+- name: Remove obsolete managed allowances
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port | string }}"
+    proto: "{{ item.proto }}"
+    from_ip: "{{ item.source }}"
+    delete: true
+  loop: "{{ vpnctl_base_firewall_old_rules | difference(vpnctl_base_firewall_rules) }}"
+
+- name: Deny unrequested inbound connections
+  community.general.ufw:
+    direction: incoming
+    default: deny
+
+- name: Deny routed connections
+  community.general.ufw:
+    direction: routed
+    default: deny
+
+- name: Enable firewall
+  community.general.ufw:
+    state: enabled
+
+- name: Save managed firewall rules
+  ansible.builtin.copy:
+    dest: /var/lib/vpnctl/firewall.json
+    content: "{{ vpnctl_base_firewall_rules | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0600"

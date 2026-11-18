@@ -22,3 +22,8 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 vpnctl = ["assets/*.yaml"]
+
+[dependency-groups]
+dev = [
+    "ansible-lint==25.9.2",
+]

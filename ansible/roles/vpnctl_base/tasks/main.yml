@@ -1,0 +1,110 @@
+---
+- name: Validate supported host and administrative inputs
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version == '24.04'
+      - ansible_facts.architecture in vpnctl_base_xray_archives
+      - vpnctl_base_admin_user is match('^[a-z][a-z0-9_-]*$')
+      - vpnctl_base_admin_user != 'root'
+      - vpnctl_base_admin_public_key | length > 0
+      - vpnctl_base_admin_cidrs | length > 0
+    quiet: true
+
+- name: Install host prerequisites
+  ansible.builtin.apt:
+    name:
+      - sudo
+      - ufw
+      - unzip
+      - ca-certificates
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create administrative account
+  ansible.builtin.user:
+    name: "{{ vpnctl_base_admin_user }}"
+    shell: /bin/bash
+    groups: sudo
+    append: true
+    password_lock: true
+    create_home: true
+
+- name: Install administrative public key
+  ansible.posix.authorized_key:
+    user: "{{ vpnctl_base_admin_user }}"
+    key: "{{ vpnctl_base_admin_public_key }}"
+    exclusive: true
+  no_log: true
+  diff: false
+
+- name: Configure administrative sudo
+  ansible.builtin.copy:
+    dest: "/etc/sudoers.d/90-vpnctl-{{ vpnctl_base_admin_user }}"
+    content: "{{ vpnctl_base_admin_user }} ALL=(ALL) NOPASSWD: ALL\n"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Verify a connection using the new administrator
+  ansible.builtin.command:
+    argv: [id, -un]
+  become: false
+  vars:
+    ansible_user: "{{ vpnctl_base_admin_user }}"
+  register: vpnctl_base_admin_identity
+  changed_when: false
+  failed_when: vpnctl_base_admin_identity.stdout != vpnctl_base_admin_user
+
+- name: Verify new administrator can use sudo before hardening
+  ansible.builtin.command:
+    argv: [sudo, -n, "true"]
+  become: false
+  vars:
+    ansible_user: "{{ vpnctl_base_admin_user }}"
+  changed_when: false
+
+- name: Manage firewall
+  ansible.builtin.include_tasks: firewall.yml
+
+- name: Create an SSH policy drop-in before cloud image defaults
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/00-vpnctl.conf
+    content: ""
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Harden SSH and enable OS security services
+  ansible.builtin.include_role:
+    name: geerlingguy.security
+  vars:
+    security_ssh_config_path: /etc/ssh/sshd_config.d/00-vpnctl.conf
+    security_ssh_port: "{{ vpnctl_base_ssh_port }}"
+    security_ssh_password_authentication: "no"
+    security_ssh_permit_root_login: "no"
+    security_ssh_challenge_response_auth: "no"
+    security_autoupdate_enabled: true
+    security_autoupdate_reboot: "false"
+    security_autoupdate_blacklist: [xray]
+    security_fail2ban_enabled: true
+
+- name: Validate final SSH configuration before handlers
+  ansible.builtin.command:
+    argv: [/usr/sbin/sshd, -t]
+  changed_when: false
+
+- name: Check effective SSH authentication settings
+  ansible.builtin.command:
+    argv: [/usr/sbin/sshd, -T]
+  register: vpnctl_base_sshd_settings
+  changed_when: false
+  failed_when: >-
+    'passwordauthentication no' not in vpnctl_base_sshd_settings.stdout_lines or
+    'permitrootlogin no' not in vpnctl_base_sshd_settings.stdout_lines
+
+- name: Install pinned engine and systemd unit
+  ansible.builtin.include_tasks: engine.yml

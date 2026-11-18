@@ -1,0 +1,9 @@
+---
+roles:
+  - name: geerlingguy.security
+    version: 3.0.0
+collections:
+  - name: community.general
+    version: 11.4.0
+  - name: ansible.posix
+    version: 2.1.0

@@ -74,6 +74,7 @@ class AnsibleTests(unittest.TestCase):
                 result = run_playbook(playbook, generated, {"test_secret": secret, "test_url": url}, state, timeout=30)
             self.assertEqual(result.nodes["entry-1"].status, "success", asdict(result))
             self.assertEqual(result.nodes["exit-1"].status, "failed", asdict(result))
+            self.assertEqual(result.nodes["exit-1"].failed_action, "ansible.builtin.fail")
             self.assertNotEqual(result.returncode, 0)
             for output in (captured.getvalue(), json.dumps(observed_arguments), json.dumps(observed_events), json.dumps(asdict(result))):
                 self.assertNotIn(secret, output)

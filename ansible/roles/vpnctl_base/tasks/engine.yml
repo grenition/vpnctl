@@ -1,0 +1,59 @@
+---
+- name: Create engine service account
+  ansible.builtin.user:
+    name: vpnxray
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Create engine binary directory
+  ansible.builtin.file:
+    path: "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download pinned engine archive
+  ansible.builtin.get_url:
+    url: "{{ vpnctl_base_xray_archives[ansible_facts.architecture].url }}"
+    checksum: "{{ vpnctl_base_xray_archives[ansible_facts.architecture].checksum }}"
+    dest: "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/archive.zip"
+    mode: "0644"
+
+- name: Extract pinned engine
+  ansible.builtin.unarchive:
+    src: "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/archive.zip"
+    dest: "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}"
+    remote_src: true
+    creates: "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray"
+    owner: root
+    group: root
+
+- name: Set engine executable permissions
+  ansible.builtin.file:
+    path: "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray"
+    mode: "0755"
+
+- name: Create protected engine configuration directory
+  ansible.builtin.file:
+    path: /etc/vpnctl
+    state: directory
+    owner: vpnxray
+    group: vpnxray
+    mode: "0700"
+
+- name: Install engine systemd service
+  ansible.builtin.template:
+    src: vpnctl-xray.service.j2
+    dest: /etc/systemd/system/vpnctl-xray.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd units
+
+- name: Enable engine on subsequent boots
+  ansible.builtin.systemd_service:
+    name: vpnctl-xray.service
+    enabled: true
+    daemon_reload: true

@@ -1,0 +1,8 @@
+---
+- name: Prepare VPN nodes
+  hosts: all
+  become: true
+  gather_facts: true
+  serial: 1
+  roles:
+    - vpnctl_base
