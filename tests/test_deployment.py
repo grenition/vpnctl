@@ -11,9 +11,11 @@ import test_bundles
 
 from vpnctl.ansible import DeploymentError, NodeResult, RunResult
 from vpnctl.deployment import apply
-from vpnctl.network import Check, Failover, SSH
+from vpnctl.network import Check, Failover, Publication, SSH
+from vpnctl.profiles import export
+from vpnctl.publication import publish
 from vpnctl.rollback import rollback
-from vpnctl.state import StateStore
+from vpnctl.state import StateError, StateStore
 from test_xray import xray_network
 
 
@@ -105,6 +107,42 @@ class DeploymentTests(unittest.TestCase):
             self.deploy()
         self.assertEqual(self.store.path.read_bytes(), original)
         self.assertFalse(self.calls)
+
+    def test_new_entries_remain_unpublished_until_every_path_is_ready(self):
+        self.network = replace(self.network, publication=Publication('entry-1', 'https://subscriptions.test/vpn', '/tls/cert', '/tls/key'))
+        with patch('vpnctl.publication.deploy_publication') as publication, patch('vpnctl.xray.validate_config'):
+            self.assertTrue(self.deploy()['success'])
+            first = publish(self.network, self.store)
+            url = Path(first['url_file']).read_bytes()
+            previous = self.store.read()
+            entry = next(node for node in self.network.nodes if node.role == 'entry')
+            listener = next(link for link in self.network.connections if link.kind == 'client')
+            self.network = replace(self.network,
+                nodes=self.network.nodes + tuple(replace(entry, id=f'entry-{i}') for i in (2, 3)),
+                connections=tuple(replace(link, sources=('entry-1', 'entry-2', 'entry-3')) if link.kind == 'service' else link
+                                  for link in self.network.connections) + tuple(replace(listener, id=f'client-{i}', node=f'entry-{i}') for i in (2, 3)),
+                checks=self.network.checks + tuple(replace(check, node=f'entry-{i}') for i in (2, 3)
+                                                   for check in self.network.checks if check.node == 'entry-1'),
+                failover=Failover('http://203.0.113.1/whoami'))
+            self.failure = ('entry-3', 'apply.yml')
+            self.assertFalse(self.deploy()['success'])
+            for operation in (export, publish):
+                with self.assertRaises(StateError):
+                    operation(self.network, self.store)
+            self.assertEqual(publication.call_count, 1)
+            self.assertEqual(self.store.read()['publication'], previous['publication'])
+            self.assertEqual(Path(first['url_file']).read_bytes(), url)
+            self.failure = None
+            self.assertTrue(self.deploy()['success'])
+            second = publish(self.network, self.store)
+        self.assertEqual(Path(second['url_file']).read_bytes(), url)
+        state = self.store.read()
+        self.assertEqual(set(state['access']), set(previous['access']))
+        self.assertTrue(all(state['service_secrets'][key] == value for key, value in previous['service_secrets'].items()))
+        config = json.loads((self.store.directory / 'profiles' / second['profile_id'] / 'config.json').read_bytes())
+        entries = [outbound for outbound in config['outbounds'] if outbound['protocol'] == 'vless']
+        self.assertEqual(len(entries), 3)
+        self.assertTrue(all(item['settings']['vnext'][0]['users'][0]['id'] == self.credential for item in entries))
 
     def test_snapshot_records_observed_bundle_instead_of_requested_bundle(self):
         source = test_bundles.BundleTests()
