@@ -1,4 +1,5 @@
 from dataclasses import asdict, dataclass
+import json
 import os
 from pathlib import Path
 import re
@@ -53,6 +54,7 @@ class NodeResult:
     unreachable: int = 0
     skipped: int = 0
     failed_action: str | None = None
+    activation: dict | None = None
 
 
 @dataclass
@@ -75,6 +77,18 @@ def run_playbook(
     results = {name: NodeResult() for name in hosts}
 
     def event_handler(event: dict) -> bool:
+        data = event.get('event_data', {})
+        host = data.get('host')
+        if host in results and data.get('task', '').endswith('Activate validated release under node lock'):
+            try:
+                result = json.loads(data.get('res', {}).get('stdout', ''))
+                safe = {key: result[key] for key in ('success', 'changed', 'rollback_succeeded') if type(result.get(key)) is bool}
+                for key in ('release_id', 'bundle_id'):
+                    if isinstance(result.get(key), str) and re.fullmatch(r'[0-9a-f]{64}', result[key]):
+                        safe[key] = result[key]
+                results[host].activation = safe
+            except (ValueError, TypeError, AttributeError):
+                pass
         if event.get("event") in ("runner_on_failed", "runner_on_unreachable"):
             data = event.get("event_data", {})
             host = data.get("host")

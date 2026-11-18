@@ -46,6 +46,11 @@ class AnsibleTests(unittest.TestCase):
         msg: "{{ test_secret }} {{ test_url }}"
       no_log: true
       diff: false
+    - name: Activate validated release under node lock
+      ansible.builtin.command:
+        argv: [printf, '%s', '{"success": true, "release_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}']
+      changed_when: false
+      no_log: false
     - name: Simulate one node failing
       ansible.builtin.fail:
         msg: "{{ test_secret }}"
@@ -75,6 +80,7 @@ class AnsibleTests(unittest.TestCase):
             self.assertEqual(result.nodes["entry-1"].status, "success", asdict(result))
             self.assertEqual(result.nodes["exit-1"].status, "failed", asdict(result))
             self.assertEqual(result.nodes["exit-1"].failed_action, "ansible.builtin.fail")
+            self.assertTrue(result.nodes['entry-1'].activation['success'])
             self.assertNotEqual(result.returncode, 0)
             for output in (captured.getvalue(), json.dumps(observed_arguments), json.dumps(observed_events), json.dumps(asdict(result))):
                 self.assertNotIn(secret, output)

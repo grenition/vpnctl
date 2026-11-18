@@ -21,6 +21,10 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("init", help="Explicitly initialize secret state for a new network")
     plan_parser = commands.add_parser("plan", help="Show changes without modifying state or nodes")
     plan_parser.add_argument("--json", action="store_true", help="Return a machine-readable plan")
+    apply_parser = commands.add_parser('apply', help='Prepare nodes and activate validated releases')
+    apply_parser.add_argument('--admin-public-key', type=Path)
+    apply_parser.add_argument('--admin-cidr', action='append', default=[])
+    apply_parser.add_argument('--json', action='store_true')
     access = commands.add_parser("access", help="Issue and export saved client access")
     access_commands = access.add_subparsers(dest="access_command", required=True)
     access_issue = access_commands.add_parser("issue", help="Save new access before deployment")
@@ -59,6 +63,16 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"{node['node']} ({node['role']}): {node['action']}; applied={node.get('applied_release') or 'unconfirmed'}")
                     if node.get("error"):
                         print(f"  Last error: {node['error']}")
+        elif args.command == 'apply':
+            from vpnctl.deployment import apply
+            network = load_network(args.network)
+            report = apply(network, StateStore(args.state_dir, network.project_id), public_key=args.admin_public_key, admin_cidrs=args.admin_cidr)
+            if args.json:
+                print(json.dumps(report, indent=2))
+            else:
+                for node, result in report['nodes'].items():
+                    print(f"{node}: {'verified' if result['success'] else result['error']}")
+            return 0 if report['success'] else 1
         else:
             parser.print_help()
     except VpnctlError as error:

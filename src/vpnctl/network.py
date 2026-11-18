@@ -76,6 +76,14 @@ class DNS:
 
 
 @dataclass(frozen=True)
+class Check:
+    node: str
+    route: str
+    url: str
+    expect: dict
+
+
+@dataclass(frozen=True)
 class Network:
     schema_version: int
     project_id: str
@@ -84,6 +92,7 @@ class Network:
     policy: Policy
     dns: DNS = DNS()
     geodata: Geodata | None = None
+    checks: tuple[Check, ...] = ()
 
     def canonical(self) -> dict:
         result = asdict(self)
@@ -105,7 +114,7 @@ def records(value: object, location: str) -> list[dict]:
 
 
 def parse_network(data: dict) -> Network:
-    table(data, "network", {"schema_version", "project_id", "nodes", "connections", "policy", "dns", "geodata"})
+    table(data, "network", {"schema_version", "project_id", "nodes", "connections", "policy", "dns", "geodata", "checks"})
     if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         raise ConfigError("network.schema_version: supported version is 1")
     project_id = identifier(data.get("project_id"), "network.project_id")
@@ -238,8 +247,27 @@ def parse_network(data: dict) -> Network:
                 raise ConfigError("DNS timeout_ms must be between 100 and 30000")
             parsed.append(Resolver(url, bootstrap, timeout))
         groups[group] = tuple(parsed)
+    checks = []
+    raw_checks = data.get('checks', [])
+    if not isinstance(raw_checks, list):
+        raise ConfigError('Network checks require an array')
+    for item in raw_checks:
+        table(item, 'check', {'node', 'route', 'url', 'expect'})
+        if item.get('node') not in node_ids or item.get('route') not in ('russian', 'foreign'):
+            raise ConfigError('Check requires an existing node and a russian or foreign route')
+        url = text(item.get('url'), 'check URL')
+        try:
+            parts = urlsplit(url)
+            valid = parts.scheme in ('http', 'https') and parts.hostname and not parts.username and not parts.password and not parts.fragment
+            port(parts.port or 443, 'check port')
+        except ValueError:
+            valid = False
+        expected = item.get('expect')
+        if not valid or not isinstance(expected, dict) or not expected or any(not isinstance(key, str) or not isinstance(value, (str, int, bool)) for key, value in expected.items()):
+            raise ConfigError('Check requires an HTTP URL without credentials and expected JSON fields')
+        checks.append(Check(item['node'], item['route'], url, expected))
     return Network(1, project_id, tuple(nodes), tuple(connections), Policy(**values, ipv6=ipv6, direct_foreign_clients=direct, test_destinations=tuple(tests)), DNS(**groups),
-                   parse_sources(data["geodata"], lab=bool(nodes) and all(node.provider == "lima" for node in nodes)) if "geodata" in data else None)
+                   parse_sources(data["geodata"], lab=bool(nodes) and all(node.provider == "lima" for node in nodes)) if "geodata" in data else None, tuple(checks))
 
 
 def load_network(path: Path) -> Network:

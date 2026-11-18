@@ -11,7 +11,7 @@
     state: directory
     owner: root
     group: root
-    mode: "0700"
+    mode: "0755"
 
 - name: Inspect saved managed firewall rules
   ansible.builtin.stat:
@@ -36,6 +36,11 @@
     vpnctl_base_firewall_rules: >-
       {{ vpnctl_base_firewall_rules + [{'port': vpnctl_base_ssh_port | string, 'proto': 'tcp', 'source': item}] }}
   loop: "{{ vpnctl_base_admin_cidrs }}"
+
+- name: Preserve prior allowances until the replacement is healthy
+  ansible.builtin.set_fact:
+    vpnctl_base_firewall_rules: "{{ vpnctl_base_firewall_rules | union(vpnctl_base_firewall_old_rules) }}"
+  when: vpnctl_base_preserve_listeners | bool
 
 - name: Allow management before changing the firewall policy
   community.general.ufw:

@@ -64,9 +64,9 @@
   ansible.builtin.file:
     path: /etc/vpnctl
     state: directory
-    owner: vpnxray
+    owner: root
     group: vpnxray
-    mode: "0700"
+    mode: "0750"
 
 - name: Install engine systemd service
   ansible.builtin.template:

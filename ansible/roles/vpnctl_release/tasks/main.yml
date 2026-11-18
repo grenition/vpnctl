@@ -18,8 +18,15 @@
     - "{{ vpnctl_release_root }}"
     - "{{ vpnctl_release_root }}/releases"
     - "{{ vpnctl_release_root }}/staging"
-    - "{{ vpnctl_release_data }}"
     - "{{ vpnctl_release_data }}/geodata"
+
+- name: Keep the node data parent traversable by the engine
+  ansible.builtin.file:
+    path: "{{ vpnctl_release_data }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
 
 - name: Install node activation command
   ansible.builtin.copy:
@@ -87,6 +94,7 @@
               '--unit', vpnctl_release_unit, '--candidate', vpnctl_release_staging.path, vpnctl_release_id]
              + (['--bundle-id', vpnctl_release_bundle.id] if vpnctl_release_bundle | length > 0 else []) }}
       register: vpnctl_release_activation
+      no_log: false
       changed_when: (vpnctl_release_activation.stdout | from_json).changed | default(false)
       failed_when: vpnctl_release_activation.rc != 0
 

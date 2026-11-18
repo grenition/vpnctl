@@ -104,6 +104,26 @@ class XrayAdapter:
         exports=frozenset({"xray-json", "vless-uri"}), platforms=frozenset({"linux"}),
     )
 
+    def prepare_secrets(self, store: StateStore, network: Network) -> dict:
+        return ensure_secrets(store, network)
+
+    def validate_config(self, executable: Path, config: Path, *, geodata: Path | None = None) -> None:
+        validate_config(executable, config, geodata=geodata)
+
+    def health_config(self, network: Network, connection: Connection, state: dict) -> dict:
+        if connection.kind == 'service':
+            credential = material(state, connection)['uuid']
+        else:
+            credential = next((key for key, access in sorted(state['access'].items())
+                               if access.get('entries', 'all') == 'all' or connection.node in access['entries']), None)
+            if credential is None:
+                raise StateError(f'Node {connection.node}: issue access before applying its client listener')
+        outbound = self.outbound(network, connection, state, credential, client=False)
+        address = ip_address(connection.listen)
+        outbound['settings']['vnext'][0]['address'] = ('127.0.0.1' if address.version == 4 else '::1') if address.is_unspecified else connection.listen
+        return {'log': {'loglevel': 'none'}, 'inbounds': [{'tag': 'health-client', 'listen': '127.0.0.1', 'port': 10829, 'protocol': 'socks'}],
+                'outbounds': [outbound]}
+
     def outbound(self, network: Network, connection: Connection, state: dict, credential: str, *, client: bool) -> dict:
         saved = material(state, connection)
         _, name = reality_options(connection)

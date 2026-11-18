@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 from vpnctl.errors import VpnctlError
@@ -51,6 +52,12 @@ class Adapter(Protocol):
 
     def generate(self, network: Network, connection: Connection, secrets: dict) -> GeneratedConfig: ...
 
+    def prepare_secrets(self, store, network: Network) -> dict: ...
+
+    def health_config(self, network: Network, connection: Connection, state: dict) -> dict: ...
+
+    def validate_config(self, executable: Path, config: Path, *, geodata: Path | None = None) -> None: ...
+
 
 class Registry:
     def __init__(self):
@@ -66,7 +73,7 @@ class Registry:
             raise CompatibilityError(f"Adapter {name} is not registered")
         return self._adapters[name]
 
-    def validate(self, network: Network) -> None:
+    def validate(self, network: Network, *, export_format: str | None = 'happ-json') -> None:
         nodes = {node.id: node for node in network.nodes}
         active_entries = sum(node.role == "entry" and node.desired_state == "active" for node in network.nodes)
         active_exits = sum(node.role == "exit" and node.desired_state == "active" for node in network.nodes)
@@ -86,7 +93,7 @@ class Registry:
                 roles=frozenset(roles),
                 routes=frozenset({"split", "default-deny", "verified-ip", f"ipv6-{network.policy.ipv6}"}),
                 dns=frozenset({"split-doh", "bootstrap", "ttl", "tun"}),
-                exports=frozenset({"happ-json"}) if connection.kind == "client" else frozenset(),
+                exports=frozenset({export_format}) if connection.kind == "client" and export_format else frozenset(),
                 platforms=frozenset({"linux"}),
                 failover=active_entries > 1 or active_exits > 1,
             )

@@ -1,0 +1,10 @@
+---
+- name: Reconcile listeners after verified activation
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Reconcile managed firewall allowances
+      ansible.builtin.include_role:
+        name: vpnctl_base
+        tasks_from: firewall

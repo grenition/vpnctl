@@ -4,6 +4,7 @@ vpnctl_base_admin_public_key: ""
 vpnctl_base_admin_cidrs: []
 vpnctl_base_ssh_port: 22
 vpnctl_base_listeners: []
+vpnctl_base_preserve_listeners: false
 vpnctl_base_xray_version: 26.11.9
 vpnctl_base_xray_local_archives: {}
 vpnctl_base_xray_archives:
