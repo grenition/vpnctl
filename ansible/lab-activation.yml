@@ -1,0 +1,36 @@
+---
+- name: Exercise the node transaction in an isolated lab service
+  hosts: all
+  become: true
+  gather_facts: false
+  vars_files: [roles/vpnctl_base/defaults/main.yml]
+  vars:
+    vpnctl_release_root: /etc/vpnctl-activation-test
+    vpnctl_release_data: /var/lib/vpnctl-activation-test
+    vpnctl_release_unit: vpnctl-activation-test
+    vpnctl_base_runtime_root: "{{ vpnctl_release_root }}"
+  tasks:
+    - name: Require explicit lab scope
+      ansible.builtin.assert:
+        that: vpnctl_probe_enabled | default(false) | bool
+        quiet: true
+
+    - name: Install isolated test service
+      ansible.builtin.template:
+        src: roles/vpnctl_base/templates/vpnctl-xray.service.j2
+        dest: /etc/systemd/system/vpnctl-activation-test.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload test service definition
+
+    - name: Apply test service definition before activation
+      ansible.builtin.meta: flush_handlers
+
+    - name: Place and activate candidate
+      ansible.builtin.include_role:
+        name: vpnctl_release
+  handlers:
+    - name: Reload test service definition
+      ansible.builtin.systemd_service:
+        daemon_reload: true

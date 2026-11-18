@@ -2,12 +2,13 @@
 Description=vpnctl Xray
 After=network-online.target
 Wants=network-online.target
-ConditionPathExists=/etc/vpnctl/current/config.json
+ConditionPathExists={{ vpnctl_base_runtime_root | default('/etc/vpnctl') }}/current/config.json
 
 [Service]
 User=vpnxray
 Group=vpnxray
-ExecStart=/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray run -config /etc/vpnctl/current/config.json
+Environment=XRAY_LOCATION_ASSET={{ vpnctl_base_runtime_root | default('/etc/vpnctl') }}/current/geodata
+ExecStart=/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray run -config {{ vpnctl_base_runtime_root | default('/etc/vpnctl') }}/current/config.json
 Restart=on-failure
 RestartSec=5
 UMask=0077

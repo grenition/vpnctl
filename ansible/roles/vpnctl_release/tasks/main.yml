@@ -1,0 +1,99 @@
+---
+- name: Validate release identity
+  ansible.builtin.assert:
+    that:
+      - vpnctl_release_id is match('^[0-9a-f]{64}$')
+      - vpnctl_release_source | length > 0
+      - vpnctl_release_bundle | length == 0 or vpnctl_release_bundle.id is match('^[0-9a-f]{64}$')
+    quiet: true
+
+- name: Create runtime directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: vpnxray
+    mode: "0750"
+  loop:
+    - "{{ vpnctl_release_root }}"
+    - "{{ vpnctl_release_root }}/releases"
+    - "{{ vpnctl_release_root }}/staging"
+    - "{{ vpnctl_release_data }}"
+    - "{{ vpnctl_release_data }}/geodata"
+
+- name: Install node activation command
+  ansible.builtin.copy:
+    src: "{{ vpnctl_release_runtime_source }}"
+    dest: "{{ vpnctl_release_root }}/node_runtime.py"
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Place complete candidate and invoke the shared transaction
+  block:
+    - name: Allocate staging directory
+      ansible.builtin.tempfile:
+        state: directory
+        path: "{{ vpnctl_release_root }}/staging"
+        prefix: release-
+      register: vpnctl_release_staging
+      changed_when: false
+
+    - name: Set candidate directory access
+      ansible.builtin.file:
+        path: "{{ vpnctl_release_staging.path }}"
+        owner: root
+        group: vpnxray
+        mode: "0750"
+      changed_when: false
+
+    - name: Copy protected candidate files
+      ansible.builtin.copy:
+        src: "{{ vpnctl_release_source }}/{{ item }}"
+        dest: "{{ vpnctl_release_staging.path }}/{{ item }}"
+        owner: root
+        group: vpnxray
+        mode: "0640"
+      loop: [config.json, check.json, manifest.json]
+      no_log: true
+      diff: false
+      changed_when: false
+
+    - name: Create geodata candidate directory
+      ansible.builtin.file:
+        path: "{{ vpnctl_release_data }}/geodata/{{ vpnctl_release_bundle.id }}"
+        state: directory
+        owner: root
+        group: vpnxray
+        mode: "0750"
+      when: vpnctl_release_bundle | length > 0
+
+    - name: Copy versioned geodata files
+      ansible.builtin.copy:
+        src: "{{ vpnctl_release_bundle.path }}/{{ item }}"
+        dest: "{{ vpnctl_release_data }}/geodata/{{ vpnctl_release_bundle.id }}/{{ item }}"
+        owner: root
+        group: vpnxray
+        mode: "0640"
+        force: false
+      loop: [geosite.dat, geoip.dat, manifest.json]
+      when: vpnctl_release_bundle | length > 0
+
+    - name: Activate validated release under node lock
+      ansible.builtin.command:
+        argv: >-
+          {{ ['python3', vpnctl_release_root + '/node_runtime.py', '--root', vpnctl_release_root,
+              '--data', vpnctl_release_data, '--engine', '/usr/local/lib/vpnctl/xray/' + vpnctl_base_xray_version + '/xray',
+              '--unit', vpnctl_release_unit, '--candidate', vpnctl_release_staging.path, vpnctl_release_id]
+             + (['--bundle-id', vpnctl_release_bundle.id] if vpnctl_release_bundle | length > 0 else []) }}
+      register: vpnctl_release_activation
+      changed_when: (vpnctl_release_activation.stdout | from_json).changed | default(false)
+      failed_when: vpnctl_release_activation.rc != 0
+
+  always:
+    - name: Remove unpromoted candidate
+      ansible.builtin.file:
+        path: "{{ vpnctl_release_staging.path }}"
+        state: absent
+      when: vpnctl_release_staging.path is defined
+      changed_when: false
