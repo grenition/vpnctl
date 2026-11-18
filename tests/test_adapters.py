@@ -61,6 +61,15 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaises(CompatibilityError):
             self.registry.register(TestAdapter())
 
+    def test_failover_capability_distinguishes_server_and_client_roles(self):
+        self.adapter.capabilities = replace(self.adapter.capabilities, failover=False, failover_roles=frozenset({'entry'}))
+        self.data['nodes'].extend([{'id': 'exit-2', 'role': 'exit', 'provider': 'lima'},
+                                   {'id': 'entry-2', 'role': 'entry', 'provider': 'lima'}])
+        network = parse_network(self.data)
+        self.registry.validate(network, export_format=None)
+        with self.assertRaisesRegex(CompatibilityError, 'lacks failover'):
+            self.registry.validate(network)
+
 
 if __name__ == "__main__":
     unittest.main()

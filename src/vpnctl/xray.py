@@ -12,12 +12,14 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from vpnctl.adapters import Artifact, Capabilities, CompatibilityError, GeneratedConfig
 from vpnctl.dns import compile_dns
+from vpnctl.failover import install_group, path_group
 from vpnctl.network import Connection, Network
 from vpnctl.policy import compile_policy
 from vpnctl.state import StateError, StateStore
 
 
 ENGINE_VERSION = "26.11.9"
+RESERVED_TAGS = {'direct', 'block', 'foreign-group', 'balance-foreign', 'available-foreign'}
 
 
 def encoded(value: bytes) -> str:
@@ -27,6 +29,8 @@ def encoded(value: bytes) -> str:
 def validate_listeners(network: Network) -> None:
     listeners = []
     for connection in network.connections:
+        if connection.id in RESERVED_TAGS or connection.id.startswith(('dns-', 'doh-', 'resolve-', 'resolved-')):
+            raise CompatibilityError('Connection ID conflicts with an internal routing tag')
         address = ip_address(connection.listen)
         for previous, previous_address in listeners:
             if previous.node != connection.node or previous.port != connection.port:
@@ -102,6 +106,7 @@ class XrayAdapter:
         combinations=frozenset({("vless", "raw", "reality"), ("vless", "tcp", "reality")}),
         routes=frozenset({"default-deny", "split", "verified-ip", "ipv6-block"}), dns=frozenset({"split-doh", "bootstrap", "ttl", "tun"}),
         exports=frozenset({"xray-json", "vless-uri"}), platforms=frozenset({"linux"}),
+        failover_roles=frozenset({'entry'}),
     )
 
     def prepare_secrets(self, store: StateStore, network: Network) -> dict:
@@ -161,18 +166,18 @@ class XrayAdapter:
                 }},
             })
         exits = sorted((link for link in network.connections if link.adapter == self.name and link.kind == "service" and node.id in link.sources), key=lambda item: item.id)
-        if len(exits) > 1:
-            raise CompatibilityError("Xray exit failover is not implemented yet")
+        group = path_group(tuple(self.outbound(network, link, secrets, material(secrets, link)["uuid"], client=False) for link in exits), network.failover)
         outbounds = [{"tag": "block", "protocol": "blackhole"}]
-        outbounds.extend(self.outbound(network, link, secrets, material(secrets, link)["uuid"], client=False) for link in exits)
+        outbounds.extend(group.outbounds)
         addresses = tuple(secrets.get("resources", {}).get(node.id, {}).get("addresses", {}).values())
-        foreign_tag = exits[0].id if exits else None
+        foreign_tag = group.target
         dns = compile_dns(network, node.role, foreign_tag=foreign_tag, inbound_tags=tuple(inbound["tag"] for inbound in inbounds))
-        policy = compile_policy(network, node.role, foreign_tag=foreign_tag, own_addresses=node.addresses + addresses, service_rules=dns.rules)
+        policy = compile_policy(network, node.role, foreign_tag=foreign_tag, own_addresses=node.addresses + addresses, service_rules=(*group.rules, *dns.rules))
         outbounds.append(direct_outbound(policy.routing))
         outbounds.extend((*dns.outbounds, *policy.outbounds))
         config = {"log": {"loglevel": "none"}, "inbounds": inbounds, "outbounds": outbounds,
                   "routing": policy.routing, "dns": dns.config}
+        install_group(config, group)
         content = (json.dumps(config, sort_keys=True, indent=2) + "\n").encode()
         return GeneratedConfig((Artifact("config.json", content),), ("xray", "run", "-test", "-config", "config.json"), ENGINE_VERSION, "1")
 
@@ -183,7 +188,7 @@ class XrayAdapter:
         if inbounds is None:
             inbounds = ({"tag": "test-client", "listen": "127.0.0.1", "port": socks_port, "protocol": "socks", "settings": {"udp": True}},)
         tags = [item.get('tag') for item in inbounds]
-        if not tags or any(not isinstance(tag, str) or not tag or tag.startswith(('dns-', 'resolved-')) for tag in tags) or len(set(tags)) != len(tags):
+        if not tags or any(not isinstance(tag, str) or not tag or tag in RESERVED_TAGS or tag.startswith(('dns-', 'resolved-')) for tag in tags) or len(set(tags)) != len(tags):
             raise CompatibilityError('Client listeners require unique nonreserved inbound tags')
         dns = compile_dns(network, "client", foreign_tag=connection.id)
         ordinary_dns = {"type": "field", "inboundTag": tags, "port": "53", "network": "tcp,udp", "outboundTag": "dns-handler"}

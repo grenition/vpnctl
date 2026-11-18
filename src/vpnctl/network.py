@@ -84,6 +84,14 @@ class Check:
 
 
 @dataclass(frozen=True)
+class Failover:
+    probe_url: str
+    interval_seconds: int = 10
+    timeout_seconds: int = 8
+    recovery_seconds: int = 40
+
+
+@dataclass(frozen=True)
 class Network:
     schema_version: int
     project_id: str
@@ -93,6 +101,7 @@ class Network:
     dns: DNS = DNS()
     geodata: Geodata | None = None
     checks: tuple[Check, ...] = ()
+    failover: Failover | None = None
 
     def canonical(self) -> dict:
         result = asdict(self)
@@ -114,7 +123,7 @@ def records(value: object, location: str) -> list[dict]:
 
 
 def parse_network(data: dict) -> Network:
-    table(data, "network", {"schema_version", "project_id", "nodes", "connections", "policy", "dns", "geodata", "checks"})
+    table(data, "network", {"schema_version", "project_id", "nodes", "connections", "policy", "dns", "geodata", "checks", "failover"})
     if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         raise ConfigError("network.schema_version: supported version is 1")
     project_id = identifier(data.get("project_id"), "network.project_id")
@@ -266,8 +275,32 @@ def parse_network(data: dict) -> Network:
         if not valid or not isinstance(expected, dict) or not expected or any(not isinstance(key, str) or not isinstance(value, (str, int, bool)) for key, value in expected.items()):
             raise ConfigError('Check requires an HTTP URL without credentials and expected JSON fields')
         checks.append(Check(item['node'], item['route'], url, expected))
+    failover = None
+    if 'failover' in data:
+        item = table(data['failover'], 'failover', set(Failover.__dataclass_fields__))
+        url = text(item.get('probe_url'), 'failover.probe_url')
+        try:
+            parts = urlsplit(url)
+            address = ip_address(parts.hostname)
+            valid = parts.scheme in ('http', 'https') and not parts.username and not parts.password and not parts.fragment
+            port(parts.port or 443, 'failover probe port')
+            if ipv6 == 'block' and address.version == 6:
+                valid = False
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ConfigError('Failover probe requires an HTTP URL with a bootstrap IP and no credentials')
+        settings = {}
+        for name, default, minimum, maximum in (('interval_seconds', 10, 10, 300), ('timeout_seconds', 8, 1, 60), ('recovery_seconds', 40, 10, 900)):
+            value = item.get(name, default)
+            if type(value) is not int or not minimum <= value <= maximum:
+                raise ConfigError('Failover timing is outside supported bounds')
+            settings[name] = value
+        if settings['recovery_seconds'] < 2 * settings['interval_seconds'] + 2 * settings['timeout_seconds']:
+            raise ConfigError('Failover recovery deadline must include two probe intervals and two timeouts')
+        failover = Failover(url, **settings)
     return Network(1, project_id, tuple(nodes), tuple(connections), Policy(**values, ipv6=ipv6, direct_foreign_clients=direct, test_destinations=tuple(tests)), DNS(**groups),
-                   parse_sources(data["geodata"], lab=bool(nodes) and all(node.provider == "lima" for node in nodes)) if "geodata" in data else None, tuple(checks))
+                   parse_sources(data["geodata"], lab=bool(nodes) and all(node.provider == "lima" for node in nodes)) if "geodata" in data else None, tuple(checks), failover)
 
 
 def load_network(path: Path) -> Network:

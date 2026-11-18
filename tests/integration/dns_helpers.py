@@ -43,8 +43,8 @@ class DNSProbe:
     port = 19443
     client_port = 10818
 
-    def __init__(self, policy, dns):
-        self.lab = Lab()
+    def __init__(self, policy, dns, *, lab=None):
+        self.lab = lab or Lab()
         options = {'target': '127.0.0.1:18443', 'server_name': 'target.test'}
         self.entry = Connection('probe-entry', 'entry-1', 'xray', 'vless', 'raw', 'reality', self.port, options=options)
         self.exit = Connection('probe-exit', 'exit-1', 'xray', 'vless', 'raw', 'reality', self.port,

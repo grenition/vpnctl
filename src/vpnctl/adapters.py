@@ -19,6 +19,7 @@ class Capabilities:
     exports: frozenset[str]
     platforms: frozenset[str]
     failover: bool = False
+    failover_roles: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -95,11 +96,12 @@ class Registry:
                 dns=frozenset({"split-doh", "bootstrap", "ttl", "tun"}),
                 exports=frozenset({export_format}) if connection.kind == "client" and export_format else frozenset(),
                 platforms=frozenset({"linux"}),
-                failover=active_entries > 1 or active_exits > 1,
+                failover=active_entries > 1 and export_format is not None or active_exits > 1,
             )
             for field in ("roles", "routes", "dns", "exports", "platforms"):
                 missing = getattr(required, field) - getattr(capabilities, field)
                 if missing:
                     raise CompatibilityError(f"Connection {connection.id}: adapter lacks {field}: {', '.join(sorted(missing))}")
-            if required.failover and not capabilities.failover:
+            failover_roles = ({'client'} if active_entries > 1 and export_format is not None else set()) | ({'entry'} if active_exits > 1 else set())
+            if required.failover and not capabilities.failover and failover_roles - capabilities.failover_roles:
                 raise CompatibilityError(f"Connection {connection.id}: adapter lacks failover")
