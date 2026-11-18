@@ -1,0 +1,46 @@
+---
+- name: Start an explicitly selected lab client
+  hosts: all
+  become: true
+  gather_facts: false
+  vars_files: [roles/vpnctl_base/defaults/main.yml]
+  tasks:
+    - name: Require explicit probe scope
+      ansible.builtin.assert:
+        that: vpnctl_probe_enabled | default(false) | bool
+        quiet: true
+
+    - name: Install protected client configuration
+      ansible.builtin.copy:
+        content: "{{ vpnctl_probe_clients[inventory_hostname] | to_nice_json }}\n"
+        dest: /etc/vpnctl/probe-client.json
+        owner: vpnxray
+        group: vpnxray
+        mode: "0600"
+        validate: "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray run -test -config %s"
+      when: inventory_hostname in vpnctl_probe_clients
+      no_log: true
+      diff: false
+
+    - name: Start transient lab client
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --unit=vpnctl-lab-client
+          - --collect
+          - --uid=vpnxray
+          - --property=UMask=0077
+          - --setenv=SSL_CERT_FILE=/etc/vpnctl/probe-ca.crt
+          - "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray"
+          - run
+          - -config
+          - /etc/vpnctl/probe-client.json
+      when: inventory_hostname in vpnctl_probe_clients
+      changed_when: true
+
+    - name: Wait for client listener
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ vpnctl_probe_client_port }}"
+        timeout: 15
+      when: inventory_hostname in vpnctl_probe_clients

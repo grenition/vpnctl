@@ -11,6 +11,7 @@ import unittest
 from vpnctl.ansible import inventory, run_playbook
 from vpnctl.network import SSH, load_network
 from vpnctl.state import StateStore, atomic_json
+from vpnctl.xray import ENGINE_VERSION
 
 
 @unittest.skipUnless(os.environ.get("VPNCTL_TEST_LAB") == "1", "Requires an explicitly selected live lab")
@@ -84,8 +85,8 @@ class HostPreparationTests(unittest.TestCase):
                 self.assertIn("permitrootlogin no", settings)
                 remote(ssh, "sudo", "fail2ban-client", "status", "sshd")
                 self.assertIn("active", remote(ssh, "systemctl", "is-active", "apt-daily-upgrade.timer"))
-                engine = remote(ssh, "/usr/local/lib/vpnctl/xray/25.10.15/xray", "version").splitlines()[0]
-                self.assertIn("25.10.15", engine)
+                engine = remote(ssh, f"/usr/local/lib/vpnctl/xray/{ENGINE_VERSION}/xray", "version").splitlines()[0]
+                self.assertIn(ENGINE_VERSION, engine)
                 for port in (4444, 4445, 8888):
                     script = "import http.server,socket; http.server.ThreadingHTTPServer.address_family=socket.AF_INET6; http.server.ThreadingHTTPServer(('::'," + str(port) + "),http.server.BaseHTTPRequestHandler).serve_forever()"
                     remote(ssh, "sudo", "systemd-run", "--unit", f"vpnctl-test-{port}", "/usr/bin/python3", "-c", script)

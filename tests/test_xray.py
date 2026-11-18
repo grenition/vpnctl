@@ -8,7 +8,7 @@ import uuid
 
 from vpnctl.adapters import CompatibilityError
 from vpnctl.builtin_adapters import registry
-from vpnctl.network import parse_network
+from vpnctl.network import Policy, parse_network
 from vpnctl.state import StateStore
 from vpnctl.xray import XrayAdapter, ensure_secrets, validate_config, validate_listeners
 from test_network import topology
@@ -77,6 +77,12 @@ class XrayTests(unittest.TestCase):
                 path.chmod(0o600)
                 validate_config(Path(os.environ["VPNCTL_XRAY"]), path)
             path.write_text(json.dumps(adapter.client_config(network, network.connections[1], state, credential)))
+            validate_config(Path(os.environ["VPNCTL_XRAY"]), path)
+            domains = replace(network, policy=Policy(russian_domains=("ru.test",), foreign_domains=("foreign.test",)))
+            for connection in domains.connections:
+                path.write_bytes(adapter.generate(domains, connection, state).artifacts[0].content)
+                validate_config(Path(os.environ["VPNCTL_XRAY"]), path)
+            path.write_text(json.dumps(adapter.client_config(domains, domains.connections[1], state, credential)))
             validate_config(Path(os.environ["VPNCTL_XRAY"]), path)
 
 

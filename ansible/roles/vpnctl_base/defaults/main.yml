@@ -4,11 +4,12 @@ vpnctl_base_admin_public_key: ""
 vpnctl_base_admin_cidrs: []
 vpnctl_base_ssh_port: 22
 vpnctl_base_listeners: []
-vpnctl_base_xray_version: 25.10.15
+vpnctl_base_xray_version: 26.11.9
+vpnctl_base_xray_local_archives: {}
 vpnctl_base_xray_archives:
   aarch64:
-    url: https://github.com/XTLS/Xray-core/releases/download/v25.10.15/Xray-linux-arm64-v8a.zip
-    checksum: sha256:67ea391812f90fa17e29a60c8faa834bcf30ead0f84eb6b2bbd2d398d56b759e
+    url: https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-arm64-v8a.zip
+    checksum: sha256:64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be
   x86_64:
-    url: https://github.com/XTLS/Xray-core/releases/download/v25.10.15/Xray-linux-64.zip
-    checksum: sha256:df22ad60c1251c9fb63d7f85b3677872edf61c6715eba64b06adbfec658f4938
+    url: https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
+    checksum: sha256:b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82

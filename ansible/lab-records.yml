@@ -1,0 +1,18 @@
+---
+- name: Set controlled DNS answers for a lab scenario
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Require explicit probe scope
+      ansible.builtin.assert:
+        that: vpnctl_probe_enabled | default(false) | bool
+        quiet: true
+
+    - name: Atomically replace test DNS records
+      ansible.builtin.copy:
+        content: "{{ {'node': inventory_hostname, 'records': vpnctl_probe_records[inventory_hostname]} | to_nice_json }}\n"
+        dest: /etc/vpnctl-lab/records.json
+        owner: root
+        group: vpnlab
+        mode: "0640"

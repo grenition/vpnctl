@@ -20,6 +20,31 @@
     checksum: "{{ vpnctl_base_xray_archives[ansible_facts.architecture].checksum }}"
     dest: "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/archive.zip"
     mode: "0644"
+  when: ansible_facts.architecture not in vpnctl_base_xray_local_archives
+  register: vpnctl_base_archive_download
+  until: vpnctl_base_archive_download is succeeded
+  retries: 3
+  delay: 2
+
+- name: Copy a controller-cached engine archive
+  ansible.builtin.copy:
+    src: "{{ vpnctl_base_xray_local_archives[ansible_facts.architecture] }}"
+    dest: "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/archive.zip"
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_facts.architecture in vpnctl_base_xray_local_archives
+
+- name: Verify cached archive contents before extraction
+  ansible.builtin.stat:
+    path: "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/archive.zip"
+    checksum_algorithm: sha256
+  register: vpnctl_base_archive_stat
+
+- name: Require the pinned archive checksum
+  ansible.builtin.assert:
+    that: "vpnctl_base_archive_stat.stat.checksum == vpnctl_base_xray_archives[ansible_facts.architecture].checksum.split(':', 1)[1]"
+    quiet: true
 
 - name: Extract pinned engine
   ansible.builtin.unarchive:

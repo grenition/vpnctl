@@ -9,12 +9,13 @@ import uuid
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from vpnctl.adapters import Artifact, Capabilities, CompatibilityError, GeneratedConfig
+from vpnctl.dns import compile_dns
 from vpnctl.network import Connection, Network
 from vpnctl.policy import compile_policy
 from vpnctl.state import StateError, StateStore
 
 
-ENGINE_VERSION = "25.10.15"
+ENGINE_VERSION = "26.11.9"
 
 
 def encoded(value: bytes) -> str:
@@ -84,12 +85,20 @@ def material(state: dict, connection: Connection) -> dict:
         raise StateError(f"Connection {connection.id}: saved secrets are missing or invalid") from None
 
 
+def direct_outbound(routing: dict) -> dict:
+    exceptions = [
+        {"action": "allow", "ip": rule["ip"], "port": rule["port"], "network": rule.get("network", "tcp,udp")}
+        for rule in routing["rules"] if rule.get("outboundTag") == "direct" and "ip" in rule and "port" in rule
+    ]
+    return {"tag": "direct", "protocol": "freedom", "settings": {"finalRules": exceptions}}
+
+
 class XrayAdapter:
     name = "xray"
     capabilities = Capabilities(
         roles=frozenset({"entry", "exit", "client"}),
         combinations=frozenset({("vless", "raw", "reality"), ("vless", "tcp", "reality")}),
-        routes=frozenset({"default-deny"}), dns=frozenset(),
+        routes=frozenset({"default-deny", "split"}), dns=frozenset({"split-doh"}),
         exports=frozenset({"xray-json", "vless-uri"}), platforms=frozenset({"linux"}),
     )
 
@@ -132,28 +141,32 @@ class XrayAdapter:
         exits = sorted((link for link in network.connections if link.adapter == self.name and link.kind == "service" and node.id in link.sources), key=lambda item: item.id)
         if len(exits) > 1:
             raise CompatibilityError("Xray exit failover is not implemented yet")
-        outbounds = [{"tag": "block", "protocol": "blackhole"}, {"tag": "direct", "protocol": "freedom"}]
+        outbounds = [{"tag": "block", "protocol": "blackhole"}]
         outbounds.extend(self.outbound(network, link, secrets, material(secrets, link)["uuid"], client=False) for link in exits)
-        if network.policy.russian_domains or network.policy.foreign_domains:
-            raise CompatibilityError("Domain routes require configured split DNS")
         addresses = tuple(secrets.get("resources", {}).get(node.id, {}).get("addresses", {}).values())
-        policy = compile_policy(network, node.role, foreign_tag=exits[0].id if exits else None, own_addresses=node.addresses + addresses)
+        foreign_tag = exits[0].id if exits else None
+        dns = compile_dns(network, node.role, foreign_tag=foreign_tag, inbound_tags=tuple(inbound["tag"] for inbound in inbounds))
+        policy = compile_policy(network, node.role, foreign_tag=foreign_tag, own_addresses=node.addresses + addresses, service_rules=dns.rules)
+        outbounds.append(direct_outbound(policy.routing))
+        outbounds.extend((*dns.outbounds, *policy.outbounds))
         config = {"log": {"loglevel": "none"}, "inbounds": inbounds, "outbounds": outbounds,
-                  "routing": policy.routing}
+                  "routing": policy.routing, "dns": dns.config}
         content = (json.dumps(config, sort_keys=True, indent=2) + "\n").encode()
         return GeneratedConfig((Artifact("config.json", content),), ("xray", "run", "-test", "-config", "config.json"), ENGINE_VERSION, "1")
 
     def client_config(self, network: Network, connection: Connection, state: dict, credential: str, *, socks_port: int = 10808) -> dict:
         if credential not in state["access"]:
             raise StateError("Client credential has not been issued")
-        if network.policy.russian_domains or network.policy.foreign_domains:
-            raise CompatibilityError("Domain routes require configured split DNS")
-        policy = compile_policy(network, "client", foreign_tag=connection.id)
+        dns = compile_dns(network, "client", foreign_tag=connection.id)
+        ordinary_dns = {"type": "field", "inboundTag": ["test-client"], "port": "53", "network": "tcp,udp", "outboundTag": "dns-handler"}
+        policy = compile_policy(network, "client", foreign_tag=connection.id, service_rules=(ordinary_dns, *dns.rules))
         return {
             "log": {"loglevel": "none"},
             "inbounds": [{"tag": "test-client", "listen": "127.0.0.1", "port": socks_port, "protocol": "socks", "settings": {"udp": True}}],
-            "outbounds": [{"tag": "block", "protocol": "blackhole"}, {"tag": "direct", "protocol": "freedom"}, self.outbound(network, connection, state, credential, client=True)],
-            "routing": policy.routing,
+            "outbounds": [{"tag": "block", "protocol": "blackhole"}, direct_outbound(policy.routing),
+                          {"tag": "dns-handler", "protocol": "dns", "settings": dns.handler},
+                          self.outbound(network, connection, state, credential, client=True), *dns.outbounds, *policy.outbounds],
+            "routing": policy.routing, "dns": dns.config,
         }
 
 

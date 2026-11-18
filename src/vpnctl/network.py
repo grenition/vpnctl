@@ -3,6 +3,7 @@ from ipaddress import ip_address, ip_network
 from pathlib import Path
 import re
 import tomllib
+from urllib.parse import urlsplit
 
 from vpnctl.errors import VpnctlError
 
@@ -99,12 +100,27 @@ class Policy:
 
 
 @dataclass(frozen=True)
+class Resolver:
+    url: str
+    bootstrap: tuple[str, ...]
+    timeout_ms: int = 3000
+
+
+@dataclass(frozen=True)
+class DNS:
+    russian: tuple[Resolver, ...] = (Resolver("https://common.dot.dns.yandex.net/dns-query", ("77.88.8.8", "77.88.8.1")),)
+    foreign: tuple[Resolver, ...] = (Resolver("https://cloudflare-dns.com/dns-query", ("1.1.1.1", "1.0.0.1")),
+                                   Resolver("https://dns.google/dns-query", ("8.8.8.8", "8.8.4.4")))
+
+
+@dataclass(frozen=True)
 class Network:
     schema_version: int
     project_id: str
     nodes: tuple[Node, ...]
     connections: tuple[Connection, ...]
     policy: Policy
+    dns: DNS = DNS()
 
     def canonical(self) -> dict:
         result = asdict(self)
@@ -126,7 +142,7 @@ def records(value: object, location: str) -> list[dict]:
 
 
 def parse_network(data: dict) -> Network:
-    table(data, "network", {"schema_version", "project_id", "nodes", "connections", "policy"})
+    table(data, "network", {"schema_version", "project_id", "nodes", "connections", "policy", "dns"})
     if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         raise ConfigError("network.schema_version: supported version is 1")
     project_id = identifier(data.get("project_id"), "network.project_id")
@@ -225,7 +241,41 @@ def parse_network(data: dict) -> Network:
         if item.get("route") not in ("russian", "foreign"):
             raise ConfigError("Test destination route must be russian or foreign")
         tests.append(TestDestination(str(address), port(item.get("port"), "test destination port"), item["route"]))
-    return Network(1, project_id, tuple(nodes), tuple(connections), Policy(**values, ipv6=ipv6, direct_foreign_clients=direct, test_destinations=tuple(tests)))
+    raw_dns = table(data.get("dns", {}), "dns", {"russian", "foreign"})
+    groups = {}
+    for group, resolvers in raw_dns.items():
+        if not isinstance(resolvers, list) or not resolvers:
+            raise ConfigError("DNS groups require at least one resolver")
+        parsed = []
+        for resolver in resolvers:
+            table(resolver, "DNS resolver", {"url", "bootstrap", "timeout_ms"})
+            url = text(resolver.get("url"), "DNS resolver URL")
+            try:
+                parts = urlsplit(url)
+                valid = parts.scheme == "https" and parts.hostname and parts.path and not parts.username and not parts.password and not parts.fragment
+                port(parts.port or 443, "DNS resolver port")
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ConfigError("DNS requires an HTTPS URL without credentials or fragments")
+            bootstrap = strings(resolver.get("bootstrap", []), "DNS bootstrap")
+            if not bootstrap:
+                raise ConfigError("DNS requires explicit bootstrap IPs")
+            for address in bootstrap:
+                try:
+                    ip = ip_address(address)
+                except ValueError:
+                    raise ConfigError("DNS bootstrap requires IP addresses") from None
+                if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+                    raise ConfigError("DNS bootstrap cannot use loopback, metadata or link-local addresses")
+                if ipv6 == "block" and ip.version != 4:
+                    raise ConfigError("IPv6-blocked policies require IPv4 DNS bootstrap")
+            timeout = resolver.get("timeout_ms", 3000)
+            if type(timeout) is not int or not 100 <= timeout <= 30000:
+                raise ConfigError("DNS timeout_ms must be between 100 and 30000")
+            parsed.append(Resolver(url, bootstrap, timeout))
+        groups[group] = tuple(parsed)
+    return Network(1, project_id, tuple(nodes), tuple(connections), Policy(**values, ipv6=ipv6, direct_foreign_clients=direct, test_destinations=tuple(tests)), DNS(**groups))
 
 
 def load_network(path: Path) -> Network:

@@ -3,6 +3,7 @@
   hosts: all
   become: true
   gather_facts: false
+  vars_files: [roles/vpnctl_base/defaults/main.yml]
   tasks:
     - name: Require explicit probe scope
       ansible.builtin.assert:
@@ -16,7 +17,7 @@
         owner: vpnxray
         group: vpnxray
         mode: "0600"
-        validate: /usr/local/lib/vpnctl/xray/25.10.15/xray run -test -config %s
+        validate: "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray run -test -config %s"
       no_log: true
       diff: false
 
@@ -29,6 +30,15 @@
         comment: vpnctl-probe
       loop: "{{ vpnctl_probe_sources }}"
 
+    - name: Install process-scoped test CA
+      ansible.builtin.copy:
+        src: "{{ vpnctl_probe_ca }}"
+        dest: /etc/vpnctl/probe-ca.crt
+        owner: vpnxray
+        group: vpnxray
+        mode: "0600"
+      when: vpnctl_probe_ca is defined
+
     - name: Start transient probe process
       ansible.builtin.command:
         argv:
@@ -37,7 +47,8 @@
           - --collect
           - --uid=vpnxray
           - --property=UMask=0077
-          - /usr/local/lib/vpnctl/xray/25.10.15/xray
+          - "--setenv=SSL_CERT_FILE={{ '/etc/vpnctl/probe-ca.crt' if vpnctl_probe_ca is defined else '/etc/ssl/certs/ca-certificates.crt' }}"
+          - "/usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray"
           - run
           - -config
           - /etc/vpnctl/probe.json
