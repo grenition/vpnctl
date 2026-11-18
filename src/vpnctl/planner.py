@@ -1,6 +1,6 @@
 from vpnctl.adapters import Registry
 from vpnctl.builtin_adapters import registry
-from vpnctl.diagnostics import redact, secret_values
+from vpnctl.diagnostics import SECRET_KEY, redact, secret_values
 from vpnctl.network import Network
 from vpnctl.revisions import revision
 from vpnctl.state import StateError
@@ -35,5 +35,9 @@ def plan(network: Network, state: dict, adapters: Registry = registry) -> dict:
     for node_id, current in sorted(state["nodes"].items()):
         if node_id not in desired_ids:
             changes.append({"node": node_id, "role": current["role"], "action": "drain", "applied_release": current.get("applied_release")})
-    secrets = secret_values(state["service_secrets"]) | secret_values(state["access"]) | set(state["access"])
+    secrets = secret_values(state["service_secrets"]) | set(state["access"])
+    for access in state["access"].values():
+        for key, value in access.items():
+            if SECRET_KEY.search(key):
+                secrets.update(secret_values(value))
     return redact({"project_id": network.project_id, "desired_release": desired, "nodes": changes}, secrets)

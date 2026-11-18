@@ -21,6 +21,10 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("init", help="Explicitly initialize secret state for a new network")
     plan_parser = commands.add_parser("plan", help="Show changes without modifying state or nodes")
     plan_parser.add_argument("--json", action="store_true", help="Return a machine-readable plan")
+    access = commands.add_parser("access", help="Issue and export saved client access")
+    access_commands = access.add_subparsers(dest="access_command", required=True)
+    access_issue = access_commands.add_parser("issue", help="Save new access before deployment")
+    access_issue.add_argument("--entry", action="append", help="Restrict to this entry; repeat for multiple entries (default: all, including future entries)")
     lab = commands.add_parser("lab", help="Manage project-owned local VMs")
     lab_commands = lab.add_subparsers(dest="lab_command", required=True)
     lab_up = lab_commands.add_parser("up", help="Start the desired Lima nodes and check connectivity")
@@ -32,6 +36,11 @@ def main(argv: list[str] | None = None) -> int:
             network = load_network(args.network)
             StateStore(args.state_dir, network.project_id).initialize()
             print("Initialized state for a new network.")
+        elif args.command == "access":
+            from vpnctl.access import issue
+            network = load_network(args.network)
+            issue(StateStore(args.state_dir, network.project_id), network, args.entry)
+            print("Saved new access in protected state; activation remains pending.")
         elif args.command == "lab":
             from vpnctl.lima import Lima
             network = load_network(args.network)
