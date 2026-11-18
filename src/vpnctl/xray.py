@@ -1,4 +1,5 @@
 import base64
+from copy import deepcopy
 from ipaddress import ip_address
 import json
 import os
@@ -99,7 +100,7 @@ class XrayAdapter:
     capabilities = Capabilities(
         roles=frozenset({"entry", "exit", "client"}),
         combinations=frozenset({("vless", "raw", "reality"), ("vless", "tcp", "reality")}),
-        routes=frozenset({"default-deny", "split", "verified-ip", "ipv6-block"}), dns=frozenset({"split-doh", "bootstrap", "ttl"}),
+        routes=frozenset({"default-deny", "split", "verified-ip", "ipv6-block"}), dns=frozenset({"split-doh", "bootstrap", "ttl", "tun"}),
         exports=frozenset({"xray-json", "vless-uri"}), platforms=frozenset({"linux"}),
     )
 
@@ -155,15 +156,21 @@ class XrayAdapter:
         content = (json.dumps(config, sort_keys=True, indent=2) + "\n").encode()
         return GeneratedConfig((Artifact("config.json", content),), ("xray", "run", "-test", "-config", "config.json"), ENGINE_VERSION, "1")
 
-    def client_config(self, network: Network, connection: Connection, state: dict, credential: str, *, socks_port: int = 10808) -> dict:
+    def client_config(self, network: Network, connection: Connection, state: dict, credential: str, *, socks_port: int = 10808,
+                      inbounds: tuple[dict, ...] | None = None) -> dict:
         if credential not in state["access"]:
             raise StateError("Client credential has not been issued")
+        if inbounds is None:
+            inbounds = ({"tag": "test-client", "listen": "127.0.0.1", "port": socks_port, "protocol": "socks", "settings": {"udp": True}},)
+        tags = [item.get('tag') for item in inbounds]
+        if not tags or any(not isinstance(tag, str) or not tag or tag.startswith(('dns-', 'resolved-')) for tag in tags) or len(set(tags)) != len(tags):
+            raise CompatibilityError('Client listeners require unique nonreserved inbound tags')
         dns = compile_dns(network, "client", foreign_tag=connection.id)
-        ordinary_dns = {"type": "field", "inboundTag": ["test-client"], "port": "53", "network": "tcp,udp", "outboundTag": "dns-handler"}
+        ordinary_dns = {"type": "field", "inboundTag": tags, "port": "53", "network": "tcp,udp", "outboundTag": "dns-handler"}
         policy = compile_policy(network, "client", foreign_tag=connection.id, service_rules=(ordinary_dns, *dns.rules))
         return {
             "log": {"loglevel": "none"},
-            "inbounds": [{"tag": "test-client", "listen": "127.0.0.1", "port": socks_port, "protocol": "socks", "settings": {"udp": True}}],
+            "inbounds": deepcopy(list(inbounds)),
             "outbounds": [{"tag": "block", "protocol": "blackhole"}, direct_outbound(policy.routing),
                           {"tag": "dns-handler", "protocol": "dns", "settings": dns.handler},
                           self.outbound(network, connection, state, credential, client=True), *dns.outbounds, *policy.outbounds],

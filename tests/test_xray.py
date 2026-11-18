@@ -59,6 +59,24 @@ class XrayTests(unittest.TestCase):
             with self.subTest(listen=listen), self.assertRaisesRegex(CompatibilityError, "Listener conflict"):
                 validate_listeners(candidate)
 
+    def test_dns_interception_tracks_client_inbounds_and_reserves_internal_tags(self):
+        network = xray_network()
+        adapter = XrayAdapter()
+        with tempfile.TemporaryDirectory() as directory:
+            store = StateStore(Path(directory) / 'state', network.project_id)
+            store.initialize()
+            with store.lock():
+                state = ensure_secrets(store, network)
+            credential = str(uuid.uuid4())
+            state['access'][credential] = {'entries': 'all'}
+            inbounds = ({'tag': 'tunnel', 'protocol': 'tun', 'settings': {'name': 'vpnctl-test'}},)
+            config = adapter.client_config(network, network.connections[1], state, credential, inbounds=inbounds)
+            self.assertEqual(config['routing']['rules'][0]['inboundTag'], ['tunnel'])
+            self.assertEqual(config['routing']['rules'][0]['network'], 'tcp,udp')
+            for invalid in ((), ({'tag': 'resolved-foreign'},), ({'tag': 'same'}, {'tag': 'same'})):
+                with self.assertRaises(CompatibilityError):
+                    adapter.client_config(network, network.connections[1], state, credential, inbounds=invalid)
+
     @unittest.skipUnless(os.environ.get("VPNCTL_XRAY"), "Requires the pinned Xray binary")
     def test_configs_pass_pinned_engine_validation(self):
         network = xray_network()

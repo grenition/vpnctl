@@ -66,25 +66,26 @@ class DNSProbe:
     def records(self, records):
         self.play('lab-records.yml', {'vpnctl_probe_records': records})
 
-    def start(self, *, server_hosts=None, client_routing=None):
+    def start(self, *, server_hosts=None, client_routing=None, client_inbounds=None):
         configs = {link.node: json.loads(self.adapter.generate(self.network, link, self.state).artifacts[0].content) for link in self.network.connections}
         for node, hosts in (server_hosts or {}).items():
             configs[node]['dns']['hosts'] = hosts
         self.start_servers(configs)
-        self.start_client(routing=client_routing)
+        self.start_client(routing=client_routing, inbounds=client_inbounds)
 
     def start_servers(self, configs):
         self.play('lab-probe.yml', {'vpnctl_probe_configs': configs, 'vpnctl_probe_port': self.port,
                                    'vpnctl_probe_sources': self.lab.variables['vpnctl_base_admin_cidrs'],
                                    'vpnctl_probe_ca': str(self.lab.store.directory / 'lab/target.crt')}, nodes=configs)
 
-    def start_client(self, credential=None, *, routing=None):
-        config = self.adapter.client_config(self.network, self.entry, self.state, self.credential, socks_port=self.client_port)
+    def start_client(self, credential=None, *, routing=None, inbounds=None):
+        config = self.adapter.client_config(self.network, self.entry, self.state, self.credential, socks_port=self.client_port, inbounds=inbounds)
         if routing is not None:
             config['routing'] = routing
         if credential is not None:
             next(item for item in config['outbounds'] if item['tag'] == self.entry.id)['settings']['vnext'][0]['users'][0]['id'] = credential
-        self.play('lab-client.yml', {'vpnctl_probe_clients': {'entry-1': config}, 'vpnctl_probe_client_port': self.client_port})
+        self.play('lab-client.yml', {'vpnctl_probe_clients': {'entry-1': config}, 'vpnctl_probe_client_port': self.client_port,
+                                    'vpnctl_probe_tun': any(item['protocol'] == 'tun' for item in config['inbounds'])})
 
     def stop_client(self):
         self.lab.remote('entry-1', 'sudo', 'systemctl', 'stop', 'vpnctl-lab-client', check=False)
