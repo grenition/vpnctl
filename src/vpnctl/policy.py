@@ -38,7 +38,20 @@ def domain_groups(network: Network) -> tuple[list[str], list[str]]:
                     local_kind == "domain" and remote_name.endswith("." + local_name) or
                     remote_kind == "domain" and local_name.endswith("." + remote_name)):
                 raise CompatibilityError("Russian and foreign domain policies overlap")
+    if network.geodata:
+        russian.extend(network.geodata.references('geosite', 'russian'))
+        foreign.extend(network.geodata.references('geosite', 'foreign'))
     return russian, foreign
+
+
+def ip_groups(network: Network) -> tuple[list[str], list[str]]:
+    groups = []
+    for group in ('russian', 'foreign'):
+        addresses = list(getattr(network.policy, group + '_ips'))
+        if network.geodata:
+            addresses.extend(network.geodata.references('geoip', group))
+        groups.append(addresses)
+    return tuple(groups)
 
 
 @dataclass(frozen=True)
@@ -51,6 +64,7 @@ def compile_policy(network: Network, role: str, *, foreign_tag: str | None, own_
     if role not in ("client", "entry", "exit"):
         raise CompatibilityError("Unsupported routing role")
     russian, foreign = domain_groups(network)
+    russian_ips, foreign_ips = ip_groups(network)
     local_route = "block" if role == "exit" else "direct"
     foreign_route = "direct" if role == "exit" else foreign_tag or "block"
     rules = list(service_rules)
@@ -62,8 +76,8 @@ def compile_policy(network: Network, role: str, *, foreign_tag: str | None, own_
         rules.append({"type": "field", "ip": [destination.address], "port": str(destination.port),
                       "network": "tcp,udp", "outboundTag": local_route if destination.route == "russian" else foreign_route})
     rules.append({"type": "field", "ip": list(INTERNAL_NETWORKS + own_addresses), "outboundTag": "block"})
-    if network.policy.russian_ips:
-        rules.append({"type": "field", "ip": list(network.policy.russian_ips), "outboundTag": local_route})
+    if russian_ips:
+        rules.append({"type": "field", "ip": russian_ips, "outboundTag": local_route})
     outbounds = []
     for group, domains, target in (("russian", russian, local_route), ("foreign", foreign, foreign_route)):
         if not domains:
@@ -74,7 +88,7 @@ def compile_policy(network: Network, role: str, *, foreign_tag: str | None, own_
                               "settings": {"inboundTag": resolved}})
             rules.append({"type": "field", "inboundTag": [resolved], "network": "tcp,udp", "outboundTag": target})
         rules.append({"type": "field", "domain": domains, "outboundTag": "block" if role == "exit" else f"resolve-{group}"})
-    if network.policy.foreign_ips:
-        rules.append({"type": "field", "ip": list(network.policy.foreign_ips), "outboundTag": foreign_route})
+    if foreign_ips:
+        rules.append({"type": "field", "ip": foreign_ips, "outboundTag": foreign_route})
     rules.append({"type": "field", "network": "tcp,udp", "outboundTag": "block"})
     return CompiledPolicy({"domainStrategy": "AsIs", "rules": rules}, tuple(outbounds))

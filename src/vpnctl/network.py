@@ -1,50 +1,12 @@
 from dataclasses import asdict, dataclass, field
 from ipaddress import ip_address, ip_network
 from pathlib import Path
-import re
 import tomllib
 from urllib.parse import urlsplit
 
-from vpnctl.errors import VpnctlError
-
-
-class ConfigError(VpnctlError):
-    pass
-
-
-def identifier(value: object, location: str) -> str:
-    if not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,62}", value):
-        raise ConfigError(f"{location}: expected an identifier matching [a-z][a-z0-9_-]{{0,62}}")
-    return value
-
-
-def text(value: object, location: str) -> str:
-    if not isinstance(value, str) or not value or any(ord(c) < 32 for c in value):
-        raise ConfigError(f"{location}: expected nonempty text without control characters")
-    return value
-
-
-def table(value: object, location: str, allowed: set[str]) -> dict:
-    if not isinstance(value, dict):
-        raise ConfigError(f"{location}: expected a table")
-    if value.keys() - allowed:
-        raise ConfigError(f"{location}: unknown fields")
-    return value
-
-
-def strings(value: object, location: str) -> tuple[str, ...]:
-    if not isinstance(value, list):
-        raise ConfigError(f"{location}: expected an array")
-    result = tuple(text(item, location) for item in value)
-    if len(set(result)) != len(result):
-        raise ConfigError(f"{location}: duplicate values")
-    return result
-
-
-def port(value: object, location: str) -> int:
-    if type(value) is not int or not 1 <= value <= 65535:
-        raise ConfigError(f"{location}: expected a port between 1 and 65535")
-    return value
+from vpnctl.config import identifier, port, strings, table, text
+from vpnctl.errors import ConfigError
+from vpnctl.geodata import Geodata, parse_sources
 
 
 @dataclass(frozen=True)
@@ -121,6 +83,7 @@ class Network:
     connections: tuple[Connection, ...]
     policy: Policy
     dns: DNS = DNS()
+    geodata: Geodata | None = None
 
     def canonical(self) -> dict:
         result = asdict(self)
@@ -142,7 +105,7 @@ def records(value: object, location: str) -> list[dict]:
 
 
 def parse_network(data: dict) -> Network:
-    table(data, "network", {"schema_version", "project_id", "nodes", "connections", "policy", "dns"})
+    table(data, "network", {"schema_version", "project_id", "nodes", "connections", "policy", "dns", "geodata"})
     if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         raise ConfigError("network.schema_version: supported version is 1")
     project_id = identifier(data.get("project_id"), "network.project_id")
@@ -275,7 +238,8 @@ def parse_network(data: dict) -> Network:
                 raise ConfigError("DNS timeout_ms must be between 100 and 30000")
             parsed.append(Resolver(url, bootstrap, timeout))
         groups[group] = tuple(parsed)
-    return Network(1, project_id, tuple(nodes), tuple(connections), Policy(**values, ipv6=ipv6, direct_foreign_clients=direct, test_destinations=tuple(tests)), DNS(**groups))
+    return Network(1, project_id, tuple(nodes), tuple(connections), Policy(**values, ipv6=ipv6, direct_foreign_clients=direct, test_destinations=tuple(tests)), DNS(**groups),
+                   parse_sources(data["geodata"], lab=bool(nodes) and all(node.provider == "lima" for node in nodes)) if "geodata" in data else None)
 
 
 def load_network(path: Path) -> Network:
