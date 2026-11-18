@@ -23,3 +23,18 @@ def issue(store: StateStore, network: Network, entries: list[str] | None = None)
         }
         store.save(state)
     return credential
+
+
+def record_activation(store: StateStore, network: Network, config_revision: str) -> dict:
+    state = store.read()
+    entries = {node.id for node in network.nodes if node.role == 'entry' and node.desired_state == 'active'}
+    listeners = {connection.node for connection in network.connections if connection.kind == 'client'}
+    for access in state['access'].values():
+        expected = entries if access.get('entries', 'all') == 'all' else set(access['entries']) & entries
+        confirmed = {node for node in expected & listeners
+                     if state['nodes'].get(node, {}).get('applied_release') == config_revision and not state['nodes'][node].get('error')}
+        access['activated_entries'] = sorted(confirmed)
+        access['status'] = 'active' if expected and confirmed == expected else 'pending'
+        access['config_revision'] = config_revision if access['status'] == 'active' else None
+    store.save(state)
+    return state

@@ -1,16 +1,18 @@
 from contextlib import redirect_stdout
+from dataclasses import replace
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
 import uuid
 from unittest.mock import patch
 
-from vpnctl.access import issue
+from vpnctl.access import issue, record_activation
 from vpnctl.cli import main
 from vpnctl.network import parse_network
 from vpnctl.planner import plan
-from vpnctl.revisions import record_result, stage_desired
+from vpnctl.revisions import record_result, revision, stage_desired
 from vpnctl.state import StateError, StateStore
 from vpnctl.xray import XrayAdapter, ensure_secrets
 from test_network import topology
@@ -52,6 +54,34 @@ class AccessTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 issue(self.store, network)
         self.assertEqual(self.store.read()['access'], {})
+
+    def test_new_entries_receive_only_scoped_access_and_readiness_tracks_all_entries(self):
+        network = xray_network()
+        global_access = issue(self.store, network)
+        restricted = issue(self.store, network, ['entry-1'])
+        entry = next(node for node in network.nodes if node.role == 'entry')
+        listener = next(connection for connection in network.connections if connection.kind == 'client')
+        new_listener = replace(listener, id='new-listener', node='entry-2')
+        network = replace(network, nodes=network.nodes + (replace(entry, id='entry-2', addresses=('192.0.2.3',)),),
+                          connections=network.connections + (new_listener,))
+        with self.store.lock():
+            state = ensure_secrets(self.store, network)
+            desired = revision(network, state)
+            stage_desired(self.store, network, desired)
+            record_result(self.store, 'entry-1', desired, observed_release=desired, path_verified=True)
+            state = record_activation(self.store, network, desired)
+            self.assertEqual(state['access'][global_access]['status'], 'pending')
+            self.assertEqual(state['access'][restricted]['status'], 'active')
+            adapter = XrayAdapter()
+            config = json.loads(adapter.generate(network, new_listener, state).artifacts[0].content)
+            self.assertEqual([client['id'] for client in config['inbounds'][0]['settings']['clients']], [global_access])
+            exit_config = adapter.generate(network, network.connections[0], state).artifacts[0].content
+            self.assertNotIn(global_access.encode(), exit_config)
+            self.assertNotIn(restricted.encode(), exit_config)
+            record_result(self.store, 'entry-2', desired, observed_release=desired, path_verified=True)
+            state = record_activation(self.store, network, desired)
+            self.assertEqual(state['access'][global_access]['status'], 'active')
+            self.assertEqual(revision(network, state), desired)
 
     def test_cli_hides_secret_and_plan_preserves_scope_metadata(self):
         config = Path(self.temp.name) / 'network.toml'

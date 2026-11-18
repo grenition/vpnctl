@@ -61,7 +61,8 @@ class DeploymentTests(unittest.TestCase):
         self.failure = None
         self.assertTrue(self.deploy()['success'])
         self.assertEqual(self.store.read()['service_secrets'], secrets)
-        self.assertEqual(self.store.read()['access'], access)
+        self.assertEqual(set(self.store.read()['access']), set(access))
+        self.assertEqual(self.store.read()['access'][self.credential]['status'], 'active')
         self.assertEqual({path.name for path in (self.store.directory / 'releases').iterdir()}, saved)
         self.assertNotIn(self.credential, (self.store.directory / 'apply-result.json').read_text())
 

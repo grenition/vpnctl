@@ -10,7 +10,7 @@ def plan(network: Network, state: dict, adapters: Registry = registry) -> dict:
     if state["project_id"] != network.project_id:
         raise StateError("State belongs to a different project")
     adapters.validate(network)
-    desired = revision(network)
+    desired = revision(network, state)
     changes = []
     desired_ids = {node.id for node in network.nodes}
     for node in sorted(network.nodes, key=lambda node: (node.role != "exit", node.id)):

@@ -7,8 +7,10 @@ from vpnctl.network import Network
 from vpnctl.state import StateError, StateStore
 
 
-def revision(network: Network) -> str:
+def revision(network: Network, state: dict | None = None) -> str:
     payload = {"network": network.canonical(), "cli_version": __version__}
+    if state is not None:
+        payload['access'] = {credential: {'entries': access.get('entries', 'all')} for credential, access in state['access'].items()}
     try:
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     except (ValueError, TypeError):

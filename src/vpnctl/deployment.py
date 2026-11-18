@@ -6,6 +6,7 @@ from pathlib import Path
 import socket
 
 from vpnctl.ansible import DeploymentError, NodeResult, RunResult, inventory, run_playbook
+from vpnctl.access import record_activation
 from vpnctl.builtin_adapters import registry
 from vpnctl.bundles import digest, prepare_bundle
 from vpnctl.network import SSH
@@ -72,9 +73,9 @@ def apply(network, store, *, public_key=None, admin_cidrs=(), playbooks=None, en
         if required - {check.route for check in network.checks if check.node == node.id}:
             raise DeploymentError(f'Node {node.id}: checks must cover every required traffic path')
     playbooks = playbooks or Path(__file__).resolve().parents[2] / 'ansible'
-    desired = revision(network)
     with store.lock():
         state = store.read()
+        desired = revision(network, state)
         generated = prepare_inventory(network, state, public_key=public_key, admin_cidrs=admin_cidrs)
         for name in sorted({connection.adapter for connection in network.connections}):
             state = registry.get(name).prepare_secrets(store, network)
@@ -156,5 +157,6 @@ def apply(network, store, *, public_key=None, admin_cidrs=(), playbooks=None, en
             outcome.update(success=success, error=error)
             report['nodes'][node.id] = outcome
             report['success'] &= success
+        record_activation(store, network, desired)
         atomic_json(store.directory / 'apply-result.json', report)
         return report
