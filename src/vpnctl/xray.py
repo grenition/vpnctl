@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from vpnctl.adapters import Artifact, Capabilities, CompatibilityError, GeneratedConfig
 from vpnctl.network import Connection, Network
+from vpnctl.policy import compile_policy
 from vpnctl.state import StateError, StateStore
 
 
@@ -133,25 +134,26 @@ class XrayAdapter:
             raise CompatibilityError("Xray exit failover is not implemented yet")
         outbounds = [{"tag": "block", "protocol": "blackhole"}, {"tag": "direct", "protocol": "freedom"}]
         outbounds.extend(self.outbound(network, link, secrets, material(secrets, link)["uuid"], client=False) for link in exits)
-        rules = []
-        if network.policy.russian_ips:
-            rules.append({"type": "field", "ip": list(network.policy.russian_ips), "outboundTag": "direct" if node.role == "entry" else "block"})
-        if network.policy.foreign_ips:
-            route = "direct" if node.role == "exit" else exits[0].id if exits else "block"
-            rules.append({"type": "field", "ip": list(network.policy.foreign_ips), "outboundTag": route})
+        if network.policy.russian_domains or network.policy.foreign_domains:
+            raise CompatibilityError("Domain routes require configured split DNS")
+        addresses = tuple(secrets.get("resources", {}).get(node.id, {}).get("addresses", {}).values())
+        policy = compile_policy(network, node.role, foreign_tag=exits[0].id if exits else None, own_addresses=node.addresses + addresses)
         config = {"log": {"loglevel": "none"}, "inbounds": inbounds, "outbounds": outbounds,
-                  "routing": {"domainStrategy": "AsIs", "rules": rules}}
+                  "routing": policy.routing}
         content = (json.dumps(config, sort_keys=True, indent=2) + "\n").encode()
         return GeneratedConfig((Artifact("config.json", content),), ("xray", "run", "-test", "-config", "config.json"), ENGINE_VERSION, "1")
 
     def client_config(self, network: Network, connection: Connection, state: dict, credential: str, *, socks_port: int = 10808) -> dict:
         if credential not in state["access"]:
             raise StateError("Client credential has not been issued")
+        if network.policy.russian_domains or network.policy.foreign_domains:
+            raise CompatibilityError("Domain routes require configured split DNS")
+        policy = compile_policy(network, "client", foreign_tag=connection.id)
         return {
             "log": {"loglevel": "none"},
             "inbounds": [{"tag": "test-client", "listen": "127.0.0.1", "port": socks_port, "protocol": "socks", "settings": {"udp": True}}],
-            "outbounds": [{"tag": "block", "protocol": "blackhole"}, self.outbound(network, connection, state, credential, client=True)],
-            "routing": {"domainStrategy": "AsIs", "rules": [{"type": "field", "ip": list(network.policy.russian_ips + network.policy.foreign_ips), "outboundTag": connection.id}]},
+            "outbounds": [{"tag": "block", "protocol": "blackhole"}, {"tag": "direct", "protocol": "freedom"}, self.outbound(network, connection, state, credential, client=True)],
+            "routing": policy.routing,
         }
 
 

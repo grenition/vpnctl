@@ -10,7 +10,7 @@ import unittest
 from lab_helpers import Lab
 from vpnctl.access import issue
 from vpnctl.ansible import run_playbook
-from vpnctl.network import Connection, Policy
+from vpnctl.network import Connection, Policy, TestDestination
 from vpnctl.state import atomic_json
 from vpnctl.xray import ENGINE_VERSION, XrayAdapter, ensure_secrets, validate_config
 
@@ -25,7 +25,7 @@ class TunnelTests(unittest.TestCase):
         entry = Connection("probe-entry", "entry-1", "xray", "vless", "raw", "reality", 19443, options=options)
         exit_connection = Connection("probe-exit", "exit-1", "xray", "vless", "raw", "reality", 19443,
                                      sources=("entry-1",), kind="service", options=options)
-        network = replace(lab.network, connections=(entry, exit_connection), policy=Policy(foreign_ips=(destination + "/32",)))
+        network = replace(lab.network, connections=(entry, exit_connection), policy=Policy(test_destinations=(TestDestination(destination, 18080, "foreign"),)))
         credential = next(iter(lab.state["access"]), None) or issue(lab.store, network)
         with lab.store.lock():
             state = ensure_secrets(lab.store, network)

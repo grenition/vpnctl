@@ -81,6 +81,13 @@ class Connection:
 
 
 @dataclass(frozen=True)
+class TestDestination:
+    address: str
+    port: int
+    route: str
+
+
+@dataclass(frozen=True)
 class Policy:
     russian_domains: tuple[str, ...] = ()
     russian_ips: tuple[str, ...] = ()
@@ -88,6 +95,7 @@ class Policy:
     foreign_ips: tuple[str, ...] = ()
     ipv6: str = "block"
     direct_foreign_clients: bool = False
+    test_destinations: tuple[TestDestination, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -200,7 +208,24 @@ def parse_network(data: dict) -> Network:
     direct = raw.get("direct_foreign_clients", False)
     if type(direct) is not bool:
         raise ConfigError("policy.direct_foreign_clients: expected a boolean")
-    return Network(1, project_id, tuple(nodes), tuple(connections), Policy(**values, ipv6=ipv6, direct_foreign_clients=direct))
+    destinations = raw.get("test_destinations", [])
+    if not isinstance(destinations, list):
+        raise ConfigError("policy.test_destinations: expected an array of tables")
+    if destinations and (not nodes or any(node.provider != "lima" for node in nodes)):
+        raise ConfigError("Test destinations require exclusively Lima nodes")
+    tests = []
+    for item in destinations:
+        table(item, "policy.test_destinations", {"address", "port", "route"})
+        try:
+            address = ip_address(item.get("address"))
+        except (ValueError, TypeError):
+            raise ConfigError("Test destination requires an IP address") from None
+        if address.is_loopback or address.is_link_local or address.is_unspecified or address.is_multicast:
+            raise ConfigError("Test destination cannot expose loopback, metadata or link-local services")
+        if item.get("route") not in ("russian", "foreign"):
+            raise ConfigError("Test destination route must be russian or foreign")
+        tests.append(TestDestination(str(address), port(item.get("port"), "test destination port"), item["route"]))
+    return Network(1, project_id, tuple(nodes), tuple(connections), Policy(**values, ipv6=ipv6, direct_foreign_clients=direct, test_destinations=tuple(tests)))
 
 
 def load_network(path: Path) -> Network:

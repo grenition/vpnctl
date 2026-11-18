@@ -16,6 +16,7 @@ from test_network import topology
 
 def xray_network():
     data = topology()
+    data["policy"]["russian_domains"] = []
     data["nodes"][0]["addresses"] = ["192.0.2.1"]
     data["nodes"][1]["addresses"] = ["192.0.2.2"]
     data["connections"][0]["options"] = {"target": "127.0.0.1:18443", "server_name": "target.test"}
