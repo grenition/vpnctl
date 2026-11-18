@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from vpnctl.adapters import CompatibilityError
+from vpnctl.access import issue
 from vpnctl.failover import path_group
 from vpnctl.network import ConfigError, Failover, parse_network
 from vpnctl.state import StateStore
@@ -15,6 +16,34 @@ from test_xray import xray_network
 
 
 class FailoverTests(unittest.TestCase):
+    def test_client_candidates_respect_scope_and_active_membership(self):
+        network = xray_network()
+        entry = network.nodes[0]
+        network = replace(network, nodes=network.nodes + (replace(entry, id='entry-2'), replace(entry, id='entry-3', desired_state='draining')),
+                          connections=network.connections + tuple(replace(network.connections[1], id=f'client-{i}', node=f'entry-{i}') for i in (2, 3)),
+                          failover=Failover('http://203.0.113.9/whoami'))
+        with tempfile.TemporaryDirectory() as directory:
+            store = StateStore(Path(directory) / 'state', network.project_id)
+            store.initialize()
+            credential = issue(store, network)
+            restricted = issue(store, network, ['entry-1'])
+            with store.lock():
+                state = ensure_secrets(store, network)
+            adapter = XrayAdapter()
+            config = adapter.client_config(network, None, state, credential)
+            candidates = [item for item in config['outbounds'] if item['protocol'] == 'vless']
+            self.assertEqual({item['tag'] for item in candidates}, {'candidate:client-entry:', 'candidate:client-2:'})
+            self.assertTrue(all(item['settings']['vnext'][0]['users'][0]['id'] == credential for item in candidates))
+            limited = adapter.client_config(network, None, state, restricted)
+            self.assertNotIn('burstObservatory', limited)
+            self.assertEqual([item['tag'] for item in limited['outbounds'] if item['protocol'] == 'vless'], ['client-entry'])
+            with self.assertRaises(CompatibilityError):
+                adapter.client_config(network, network.connections[2], state, restricted)
+            if os.environ.get('VPNCTL_XRAY'):
+                path = store.directory / 'client.json'
+                path.write_text(json.dumps(config))
+                validate_config(Path(os.environ['VPNCTL_XRAY']), path)
+
     def test_groups_never_default_to_direct_or_include_unrelated_outbounds(self):
         settings = Failover('http://203.0.113.9/whoami')
         group = path_group(({'tag': 'first', 'protocol': 'vless'}, {'tag': 'first-second', 'protocol': 'vless'}), settings)

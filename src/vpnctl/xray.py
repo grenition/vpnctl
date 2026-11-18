@@ -106,7 +106,7 @@ class XrayAdapter:
         combinations=frozenset({("vless", "raw", "reality"), ("vless", "tcp", "reality")}),
         routes=frozenset({"default-deny", "split", "verified-ip", "ipv6-block"}), dns=frozenset({"split-doh", "bootstrap", "ttl", "tun"}),
         exports=frozenset({"xray-json", "vless-uri"}), platforms=frozenset({"linux"}),
-        failover_roles=frozenset({'entry'}),
+        failover_roles=frozenset({'entry', 'client'}),
     )
 
     def prepare_secrets(self, store: StateStore, network: Network) -> dict:
@@ -181,26 +181,36 @@ class XrayAdapter:
         content = (json.dumps(config, sort_keys=True, indent=2) + "\n").encode()
         return GeneratedConfig((Artifact("config.json", content),), ("xray", "run", "-test", "-config", "config.json"), ENGINE_VERSION, "1")
 
-    def client_config(self, network: Network, connection: Connection, state: dict, credential: str, *, socks_port: int = 10808,
+    def client_config(self, network: Network, connection: Connection | None, state: dict, credential: str, *, socks_port: int = 10808,
                       inbounds: tuple[dict, ...] | None = None) -> dict:
         if credential not in state["access"]:
             raise StateError("Client credential has not been issued")
+        scope = state['access'][credential].get('entries', 'all')
+        entries = {node.id for node in network.nodes if node.role == 'entry' and node.desired_state == 'active'
+                   and (scope == 'all' or node.id in scope)}
+        candidates = tuple(sorted((link for link in network.connections if link.adapter == self.name and link.kind == 'client'
+                                   and link.node in entries and (connection is None or link == connection)), key=lambda item: item.id))
+        if not candidates:
+            raise CompatibilityError('Client profile requires a permitted active entry connection')
+        group = path_group(tuple(self.outbound(network, link, state, credential, client=True) for link in candidates), network.failover)
         if inbounds is None:
             inbounds = ({"tag": "test-client", "listen": "127.0.0.1", "port": socks_port, "protocol": "socks", "settings": {"udp": True}},)
         tags = [item.get('tag') for item in inbounds]
         if not tags or any(not isinstance(tag, str) or not tag or tag in RESERVED_TAGS or tag.startswith(('dns-', 'resolved-')) for tag in tags) or len(set(tags)) != len(tags):
             raise CompatibilityError('Client listeners require unique nonreserved inbound tags')
-        dns = compile_dns(network, "client", foreign_tag=connection.id)
+        dns = compile_dns(network, "client", foreign_tag=group.target)
         ordinary_dns = {"type": "field", "inboundTag": tags, "port": "53", "network": "tcp,udp", "outboundTag": "dns-handler"}
-        policy = compile_policy(network, "client", foreign_tag=connection.id, service_rules=(ordinary_dns, *dns.rules))
-        return {
+        policy = compile_policy(network, "client", foreign_tag=group.target, service_rules=(*group.rules, ordinary_dns, *dns.rules))
+        config = {
             "log": {"loglevel": "none"},
             "inbounds": deepcopy(list(inbounds)),
             "outbounds": [{"tag": "block", "protocol": "blackhole"}, direct_outbound(policy.routing),
                           {"tag": "dns-handler", "protocol": "dns", "settings": dns.handler},
-                          self.outbound(network, connection, state, credential, client=True), *dns.outbounds, *policy.outbounds],
+                          *group.outbounds, *dns.outbounds, *policy.outbounds],
             "routing": policy.routing, "dns": dns.config,
         }
+        install_group(config, group)
+        return config
 
 
 def validate_config(executable: Path, config: Path, *, timeout: int = 15, geodata: Path | None = None) -> None:

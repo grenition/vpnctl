@@ -78,8 +78,9 @@ class DNSProbe:
                                    'vpnctl_probe_sources': self.lab.variables['vpnctl_base_admin_cidrs'],
                                    'vpnctl_probe_ca': str(self.lab.store.directory / 'lab/target.crt')}, nodes=configs)
 
-    def start_client(self, credential=None, *, routing=None, inbounds=None):
-        config = self.adapter.client_config(self.network, self.entry, self.state, self.credential, socks_port=self.client_port, inbounds=inbounds)
+    def start_client(self, credential=None, *, routing=None, inbounds=None, config=None):
+        if config is None:
+            config = self.adapter.client_config(self.network, self.entry, self.state, self.credential, socks_port=self.client_port, inbounds=inbounds)
         if routing is not None:
             config['routing'] = routing
         if credential is not None:
