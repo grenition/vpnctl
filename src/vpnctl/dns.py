@@ -26,6 +26,10 @@ def compile_dns(network: Network, role: str, *, foreign_tag: str | None, inbound
         for index, resolver in enumerate(getattr(network.dns, group)):
             endpoint = urlsplit(resolver.url)
             port = endpoint.port or 443
+            try:
+                destination = {'ip': [str(ip_address(endpoint.hostname))]}
+            except ValueError:
+                destination = {'domain': ['full:' + endpoint.hostname]}
             for address_index, address in enumerate(resolver.bootstrap):
                 tag = f'dns-{group}-{index}-{address_index}'
                 outbound = f'doh-{group}-{index}-{address_index}'
@@ -33,7 +37,7 @@ def compile_dns(network: Network, role: str, *, foreign_tag: str | None, inbound
                 if domains:
                     servers.append({'address': resolver.url, 'domains': domains, 'skipFallback': True, 'tag': tag,
                                     'timeoutMs': resolver.timeout_ms, 'queryStrategy': 'UseIPv4' if network.policy.ipv6 == 'block' else 'UseIP'})
-                    rules.append({'type': 'field', 'inboundTag': [tag], 'domain': ['full:' + endpoint.hostname],
+                    rules.append({'type': 'field', 'inboundTag': [tag], **destination,
                                   'port': str(port), 'network': 'tcp', 'outboundTag': outbound if route != 'block' else 'block'})
                     if route != 'block':
                         redirect = f'[{address}]:{port}' if ip_address(address).version == 6 else f'{address}:{port}'

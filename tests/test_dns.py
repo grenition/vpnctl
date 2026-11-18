@@ -2,11 +2,25 @@ from dataclasses import replace
 import unittest
 
 from vpnctl.dns import compile_dns
-from vpnctl.network import ConfigError, DNS, Policy, parse_network
+from vpnctl.network import ConfigError, DNS, Policy, Resolver, parse_network
 from test_network import topology
 
 
 class DNSTests(unittest.TestCase):
+    def test_literal_doh_addresses_match_ip_and_preserve_bootstrap(self):
+        for host, address in [('192.0.2.53', '192.0.2.53'), ('[2001:db8::53]', '2001:db8::53')]:
+            resolver = Resolver(f'https://{host}:8443/dns-query', ('198.51.100.53',), 3000)
+            network = replace(parse_network(topology()),
+                              policy=Policy(russian_domains=('ru.test',), foreign_domains=('foreign.test',)),
+                              dns=DNS(russian=(resolver,), foreign=(resolver,)))
+            compiled = compile_dns(network, 'client', foreign_tag='entry')
+            for rule in compiled.rules[1:]:
+                self.assertEqual(rule['ip'], [address])
+                self.assertNotIn('domain', rule)
+                self.assertEqual(rule['port'], '8443')
+            self.assertTrue(all(item['settings']['redirect'] == '198.51.100.53:8443' for item in compiled.outbounds))
+            self.assertTrue(all(item['address'] == resolver.url for item in compiled.config['servers'][1:]))
+
     def test_groups_are_closed_and_bootstrap_preserves_tls_name(self):
         network = replace(parse_network(topology()), policy=Policy(russian_domains=('ru.test',), foreign_domains=('foreign.test',)))
         compiled = compile_dns(network, 'client', foreign_tag='entry')
