@@ -1,0 +1,19 @@
+[Unit]
+Description=vpnctl static subscriptions
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/nginx -c {{ vpnctl_publication_root }}/current/nginx.conf -g "daemon off;"
+ExecReload=/usr/sbin/nginx -c {{ vpnctl_publication_root }}/current/nginx.conf -s reload
+Restart=on-failure
+RestartSec=2
+UMask=0027
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths={{ vpnctl_publication_root }} /var/log/nginx /var/lib/nginx
+
+[Install]
+WantedBy=multi-user.target

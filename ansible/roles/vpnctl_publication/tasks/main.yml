@@ -1,0 +1,100 @@
+---
+- name: Require a complete publication candidate
+  ansible.builtin.assert:
+    that:
+      - vpnctl_publication_id is match('^[0-9a-f]{64}$')
+      - vpnctl_publication_source | length > 0
+    quiet: true
+
+- name: Install the static server
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+    policy_rc_d: 101
+
+- name: Create protected publication directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: www-data
+    mode: "0750"
+  loop:
+    - "{{ vpnctl_publication_root }}"
+    - "{{ vpnctl_publication_root }}/releases"
+    - "{{ vpnctl_publication_root }}/staging"
+
+- name: Install publication transaction helpers
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../src/vpnctl/{{ item }}"
+    dest: "{{ vpnctl_publication_root }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0700"
+  loop: [publication_runtime.py, node_runtime.py]
+
+- name: Install the dedicated static server unit
+  ansible.builtin.template:
+    src: vpnctl-publication.service.j2
+    dest: /etc/systemd/system/vpnctl-publication.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable the publication service after subsequent boots
+  ansible.builtin.systemd_service:
+    name: vpnctl-publication
+    daemon_reload: true
+    enabled: true
+
+- name: Stage and activate the complete static release
+  block:
+    - name: Allocate publication staging directory
+      ansible.builtin.tempfile:
+        state: directory
+        path: "{{ vpnctl_publication_root }}/staging"
+        prefix: publication-
+      register: vpnctl_publication_staging
+      changed_when: false
+
+    - name: Allow static worker traversal of the candidate
+      ansible.builtin.file:
+        path: "{{ vpnctl_publication_staging.path }}"
+        owner: root
+        group: www-data
+        mode: "0750"
+      changed_when: false
+
+    - name: Copy the body and matching HTTP configuration
+      ansible.builtin.copy:
+        src: "{{ vpnctl_publication_source }}/"
+        dest: "{{ vpnctl_publication_staging.path }}/"
+        owner: root
+        group: www-data
+        mode: "0640"
+      no_log: true
+      diff: false
+      changed_when: false
+
+    - name: Activate validated publication under node lock
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ vpnctl_publication_root }}/publication_runtime.py"
+          - --root
+          - "{{ vpnctl_publication_root }}"
+          - --candidate
+          - "{{ vpnctl_publication_staging.path }}"
+          - "{{ vpnctl_publication_id }}"
+      register: vpnctl_publication_activation
+      no_log: false
+      changed_when: (vpnctl_publication_activation.stdout | from_json).changed | default(false)
+      failed_when: vpnctl_publication_activation.rc != 0
+
+  always:
+    - name: Remove unpromoted publication files
+      ansible.builtin.file:
+        path: "{{ vpnctl_publication_staging.path }}"
+        state: absent
+      when: vpnctl_publication_staging.path is defined
+      changed_when: false

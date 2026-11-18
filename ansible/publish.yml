@@ -1,0 +1,7 @@
+---
+- name: Publish protected static subscriptions
+  hosts: all
+  become: true
+  gather_facts: false
+  roles:
+    - vpnctl_publication

@@ -79,7 +79,7 @@ def run_playbook(
     def event_handler(event: dict) -> bool:
         data = event.get('event_data', {})
         host = data.get('host')
-        if host in results and data.get('task', '').endswith('Activate validated release under node lock'):
+        if host in results and data.get('task', '').endswith(('Activate validated release under node lock', 'Activate validated publication under node lock')):
             try:
                 result = json.loads(data.get('res', {}).get('stdout', ''))
                 safe = {key: result[key] for key in ('success', 'changed', 'rollback_succeeded') if type(result.get(key)) is bool}

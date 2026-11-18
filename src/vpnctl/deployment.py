@@ -4,6 +4,7 @@ from ipaddress import ip_address, ip_interface, ip_network
 import json
 from pathlib import Path
 import socket
+from urllib.parse import urlsplit
 
 from vpnctl.ansible import DeploymentError, NodeResult, RunResult, inventory, run_playbook
 from vpnctl.access import record_activation
@@ -40,6 +41,10 @@ def prepare_inventory(network, state, *, public_key=None, admin_cidrs=()):
         except ValueError:
             raise DeploymentError('Administrative CIDRs must be canonical IP networks') from None
         listeners = []
+        if network.publication and network.publication.node == node.id:
+            url = urlsplit(network.publication.base_url)
+            sources = cidrs if node.provider == 'lima' else ['0.0.0.0/0', '::/0']
+            listeners.extend({'port': str(url.port or (443 if url.scheme == 'https' else 80)), 'proto': 'tcp', 'source': source} for source in sources)
         for connection in network.connections:
             if connection.node != node.id:
                 continue

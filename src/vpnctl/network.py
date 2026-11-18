@@ -1,6 +1,7 @@
 from dataclasses import asdict, dataclass, field
 from ipaddress import ip_address, ip_network
 from pathlib import Path
+import re
 import tomllib
 from urllib.parse import urlsplit
 
@@ -92,6 +93,14 @@ class Failover:
 
 
 @dataclass(frozen=True)
+class Publication:
+    node: str
+    base_url: str
+    tls_certificate: str | None = None
+    tls_key: str | None = None
+
+
+@dataclass(frozen=True)
 class Network:
     schema_version: int
     project_id: str
@@ -102,6 +111,7 @@ class Network:
     geodata: Geodata | None = None
     checks: tuple[Check, ...] = ()
     failover: Failover | None = None
+    publication: Publication | None = None
 
     def canonical(self) -> dict:
         result = asdict(self)
@@ -123,7 +133,7 @@ def records(value: object, location: str) -> list[dict]:
 
 
 def parse_network(data: dict) -> Network:
-    table(data, "network", {"schema_version", "project_id", "nodes", "connections", "policy", "dns", "geodata", "checks", "failover"})
+    table(data, "network", {"schema_version", "project_id", "nodes", "connections", "policy", "dns", "geodata", "checks", "failover", "publication"})
     if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         raise ConfigError("network.schema_version: supported version is 1")
     project_id = identifier(data.get("project_id"), "network.project_id")
@@ -299,8 +309,30 @@ def parse_network(data: dict) -> Network:
         if settings['recovery_seconds'] < 2 * settings['interval_seconds'] + 2 * settings['timeout_seconds']:
             raise ConfigError('Failover recovery deadline must include two probe intervals and two timeouts')
         failover = Failover(url, **settings)
+    publication = None
+    if 'publication' in data:
+        item = table(data['publication'], 'publication', set(Publication.__dataclass_fields__))
+        node = next((node for node in nodes if node.id == item.get('node') and node.desired_state == 'active'), None)
+        if node is None:
+            raise ConfigError('Publication requires an active hosting node')
+        url = text(item.get('base_url'), 'publication.base_url').rstrip('/')
+        try:
+            parts = urlsplit(url)
+            valid = parts.scheme in ({'http', 'https'} if node.provider == 'lima' else {'https'}) and parts.hostname and not parts.username and not parts.password and not parts.query and not parts.fragment
+            valid = valid and re.fullmatch(r'[a-zA-Z0-9.:-]+', parts.hostname) and re.fullmatch(r'(?:/[a-zA-Z0-9_-]+)*', parts.path)
+            listener_port = port(parts.port if parts.port is not None else (443 if parts.scheme == 'https' else 80), 'publication port')
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ConfigError('Publication requires an HTTPS base URL without credentials; HTTP is limited to Lima')
+        paths = {key: item.get(key) for key in ('tls_certificate', 'tls_key')}
+        if parts.scheme == 'https' and any(not isinstance(value, str) or not re.fullmatch(r'/[a-zA-Z0-9_./-]+', value) or '..' in value.split('/') for value in paths.values()):
+            raise ConfigError('HTTPS publication requires absolute paths to the installed TLS certificate and key')
+        if any(link.node == node.id and link.port == listener_port for link in connections):
+            raise ConfigError('Publication port conflicts with a VPN listener')
+        publication = Publication(node.id, url, **paths)
     return Network(1, project_id, tuple(nodes), tuple(connections), Policy(**values, ipv6=ipv6, direct_foreign_clients=direct, test_destinations=tuple(tests)), DNS(**groups),
-                   parse_sources(data["geodata"], lab=bool(nodes) and all(node.provider == "lima" for node in nodes)) if "geodata" in data else None, tuple(checks), failover)
+                   parse_sources(data["geodata"], lab=bool(nodes) and all(node.provider == "lima" for node in nodes)) if "geodata" in data else None, tuple(checks), failover, publication)
 
 
 def load_network(path: Path) -> Network:
