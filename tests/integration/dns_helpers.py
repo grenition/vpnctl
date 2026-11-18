@@ -55,8 +55,9 @@ class DNSProbe:
             self.state = ensure_secrets(self.lab.store, self.network)
         self.adapter = XrayAdapter()
 
-    def play(self, name, variables):
-        result = run_playbook(self.lab.root / 'ansible' / name, self.lab.inventory,
+    def play(self, name, variables, *, nodes=None):
+        inventory = self.lab.inventory if nodes is None else {'all': {'hosts': {node: self.lab.inventory['all']['hosts'][node] for node in nodes}}}
+        result = run_playbook(self.lab.root / 'ansible' / name, inventory,
                               {'vpnctl_probe_enabled': True, **variables}, self.lab.store.directory, timeout=180)
         if result.returncode:
             raise AssertionError(asdict(result))
@@ -69,10 +70,13 @@ class DNSProbe:
         configs = {link.node: json.loads(self.adapter.generate(self.network, link, self.state).artifacts[0].content) for link in self.network.connections}
         for node, hosts in (server_hosts or {}).items():
             configs[node]['dns']['hosts'] = hosts
+        self.start_servers(configs)
+        self.start_client(routing=client_routing)
+
+    def start_servers(self, configs):
         self.play('lab-probe.yml', {'vpnctl_probe_configs': configs, 'vpnctl_probe_port': self.port,
                                    'vpnctl_probe_sources': self.lab.variables['vpnctl_base_admin_cidrs'],
-                                   'vpnctl_probe_ca': str(self.lab.store.directory / 'lab/target.crt')})
-        self.start_client(routing=client_routing)
+                                   'vpnctl_probe_ca': str(self.lab.store.directory / 'lab/target.crt')}, nodes=configs)
 
     def start_client(self, credential=None, *, routing=None):
         config = self.adapter.client_config(self.network, self.entry, self.state, self.credential, socks_port=self.client_port)
