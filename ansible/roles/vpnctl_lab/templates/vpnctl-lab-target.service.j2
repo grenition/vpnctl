@@ -1,0 +1,14 @@
+[Unit]
+Description=vpnctl lab TLS target
+After=vpnctl-lab.service
+Requires=vpnctl-lab.service
+
+[Service]
+ExecStart=/usr/sbin/nginx -c /etc/vpnctl-lab/nginx.conf -g 'daemon off;'
+Restart=on-failure
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

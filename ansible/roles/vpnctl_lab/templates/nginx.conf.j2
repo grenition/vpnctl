@@ -1,0 +1,17 @@
+pid /run/vpnctl-lab-nginx.pid;
+error_log /dev/null;
+events {}
+http {
+    access_log off;
+    server {
+        listen {{ vpnctl_lab_tls_port }} ssl http2;
+        server_name {{ vpnctl_lab_server_name }};
+        ssl_protocols TLSv1.3;
+        ssl_certificate /etc/vpnctl-lab/target.crt;
+        ssl_certificate_key /etc/vpnctl-lab/target.key;
+        location / {
+            proxy_set_header X-Vpnctl-Peer $remote_addr;
+            proxy_pass http://127.0.0.1:{{ vpnctl_lab_http_port }};
+        }
+    }
+}

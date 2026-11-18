@@ -1,0 +1,16 @@
+[Unit]
+Description=vpnctl controlled HTTP and DNS fixtures
+After=network-online.target
+
+[Service]
+User=vpnlab
+Group=vpnlab
+ExecStart=/usr/bin/python3 /etc/vpnctl-lab/services.py --config /etc/vpnctl-lab/records.json --http-port {{ vpnctl_lab_http_port }} --dns-port {{ vpnctl_lab_dns_port }}
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

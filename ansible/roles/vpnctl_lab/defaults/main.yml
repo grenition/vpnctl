@@ -1,0 +1,9 @@
+---
+vpnctl_lab_enabled: false
+vpnctl_lab_records: {}
+vpnctl_lab_server_name: target.test
+vpnctl_lab_http_port: 18080
+vpnctl_lab_dns_port: 15353
+vpnctl_lab_tls_port: 18443
+vpnctl_lab_tls_certificate: ""
+vpnctl_lab_tls_key: ""

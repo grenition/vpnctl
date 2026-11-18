@@ -1,0 +1,12 @@
+---
+- name: Restart lab fixtures
+  ansible.builtin.systemd_service:
+    name: vpnctl-lab
+    daemon_reload: true
+    state: restarted
+
+- name: Restart lab target
+  ansible.builtin.systemd_service:
+    name: vpnctl-lab-target
+    daemon_reload: true
+    state: restarted

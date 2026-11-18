@@ -1,0 +1,8 @@
+---
+- name: Prepare controlled lab services
+  hosts: all
+  become: true
+  gather_facts: true
+  roles:
+    - vpnctl_base
+    - vpnctl_lab
