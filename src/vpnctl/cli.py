@@ -25,6 +25,9 @@ def main(argv: list[str] | None = None) -> int:
     apply_parser.add_argument('--admin-public-key', type=Path)
     apply_parser.add_argument('--admin-cidr', action='append', default=[])
     apply_parser.add_argument('--json', action='store_true')
+    rollback_parser = commands.add_parser('rollback', help='Restore a verified saved deployment and its publication')
+    rollback_parser.add_argument('revision')
+    rollback_parser.add_argument('--json', action='store_true')
     access = commands.add_parser("access", help="Issue and export saved client access")
     access_commands = access.add_subparsers(dest="access_command", required=True)
     access_issue = access_commands.add_parser("issue", help="Save new access before deployment")
@@ -114,6 +117,18 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 for node, result in report['nodes'].items():
                     print(f"{node}: {'verified' if result['success'] else result['error']}")
+            return 0 if report['success'] else 1
+        elif args.command == 'rollback':
+            from vpnctl.rollback import rollback
+            network = load_network(args.network)
+            report = rollback(network, StateStore(args.state_dir, network.project_id), args.revision)
+            if args.json:
+                print(json.dumps(report, indent=2))
+            else:
+                for node, result in report['nodes'].items():
+                    print(f"{node}: {'restored and verified' if result['success'] else result['error']}")
+                if report.get('publication', {}).get('success') is False:
+                    print(report['publication']['error'])
             return 0 if report['success'] else 1
         else:
             parser.print_help()

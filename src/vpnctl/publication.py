@@ -136,6 +136,8 @@ def publish(network, store, *, access_index=None, socks_port=10808, runner=run_p
         deploy_publication(network, store, state, release_id, source, manifest, runner)
         state['publication'] = {'release_id': release_id, 'base_url': hosting.base_url, 'node': hosting.node,
                                 'profiles': selected, 'config_revision': current}
+        if state.get('deployments', {}).get(current, {}).get('verified'):
+            state['deployments'][current]['publication_id'] = release_id
         store.save(state)
         directory = store.directory / 'subscriptions'
         private_directory(directory)

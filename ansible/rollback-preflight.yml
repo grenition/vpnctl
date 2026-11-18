@@ -1,0 +1,18 @@
+---
+- name: Verify every required rollback node before changing releases
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Inspect the installed transaction helper
+      ansible.builtin.stat:
+        path: /etc/vpnctl/node_runtime.py
+      register: vpnctl_rollback_runtime
+
+    - name: Require a previously prepared node
+      ansible.builtin.assert:
+        that:
+          - vpnctl_rollback_runtime.stat.exists
+          - vpnctl_rollback_runtime.stat.isreg
+          - vpnctl_rollback_runtime.stat.uid == 0
+        quiet: true

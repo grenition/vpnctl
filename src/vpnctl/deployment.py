@@ -13,10 +13,11 @@ from vpnctl.bundles import digest, prepare_bundle
 from vpnctl.network import SSH
 from vpnctl.releases import save_release
 from vpnctl.revisions import record_result, revision, stage_desired
+from vpnctl.snapshots import save_snapshot
 from vpnctl.state import atomic_json
 
 
-def prepare_inventory(network, state, *, public_key=None, admin_cidrs=()):
+def prepare_inventory(network, state, *, public_key=None, admin_cidrs=(), administration=None):
     try:
         parameters = {node.id: SSH(**state['resources'][node.id]['ssh']) for node in network.nodes if node.provider == 'lima'}
     except (KeyError, TypeError):
@@ -26,10 +27,12 @@ def prepare_inventory(network, state, *, public_key=None, admin_cidrs=()):
         ssh = parameters.get(node.id) or node.ssh
         host = generated['all']['hosts'][node.id]
         host['ansible_user'] = state['nodes'].get(node.id, {}).get('admin_user', ssh.user)
+        saved_admin = (administration or {}).get(node.id, {})
         key = public_key or (Path(ssh.identity_file + '.pub') if ssh.identity_file else None)
-        if key is None:
+        key_text = public_key.read_text() if public_key else saved_admin.get('public_key') or (key.read_text() if key else None)
+        if not key_text:
             raise DeploymentError('Apply requires an administrative public key file')
-        cidrs = list(admin_cidrs)
+        cidrs = list(admin_cidrs) or saved_admin.get('cidrs', [])
         if not cidrs and node.provider == 'lima':
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
                 probe.connect((ssh.host, ssh.port))
@@ -57,7 +60,7 @@ def prepare_inventory(network, state, *, public_key=None, admin_cidrs=()):
                     addresses = source.addresses or (state['resources'][source_id]['addresses']['mesh'],)
                     sources.extend(str(ip_network(ip_address(value))) for value in addresses)
             listeners.extend({'port': str(connection.port), 'proto': 'tcp', 'source': source} for source in sources)
-        host.update(vpnctl_base_admin_public_key=key.read_text(), vpnctl_base_admin_cidrs=cidrs,
+        host.update(vpnctl_base_admin_public_key=key_text, vpnctl_base_admin_cidrs=cidrs,
                     vpnctl_base_ssh_port=ssh.port, vpnctl_base_listeners=listeners)
     return generated
 
@@ -111,57 +114,69 @@ def apply(network, store, *, public_key=None, admin_cidrs=(), playbooks=None, en
             releases[node_id] = save_release(store.directory / 'releases', config, check, engine_version=version,
                                             config_revision=desired, policy_revision=digest(asdict(network.policy)),
                                             health=health, geodata_required=network.geodata is not None)
-        stage_desired(store, network, desired)
-        report = {'config_revision': desired, 'nodes': {}, 'success': True}
-        ready = set()
-        def invoke(playbook, hosts, variables):
-            try:
-                return runner(playbooks / playbook, hosts, variables, store.directory)
-            except DeploymentError:
-                return RunResult('failed', 1, {node: NodeResult(status='failed', failures=1) for node in hosts['all']['hosts']})
-        for node in sorted(network.nodes, key=lambda item: (item.role != 'exit', item.id)):
-            dependencies = {connection.node for connection in network.connections if node.id in connection.sources}
-            error = None
-            outcome = {}
-            one = {'all': {'hosts': {node.id: generated['all']['hosts'][node.id]}}}
-            if dependencies - ready:
-                error = 'A required exit did not pass activation checks'
-            else:
-                preparation = invoke('prepare.yml', one, {'vpnctl_base_preserve_listeners': True})
-                outcome['prepare'] = asdict(preparation.nodes[node.id])
-                if preparation.returncode:
-                    error = 'Node preparation failed'
-                else:
-                    one['all']['hosts'][node.id]['ansible_user'] = 'vpnadmin'
-                    state = store.read()
-                    state['nodes'][node.id]['admin_user'] = 'vpnadmin'
-                    store.save(state)
-                    variables = {'vpnctl_release_source': str(releases[node.id].path), 'vpnctl_release_id': releases[node.id].id}
-                    if bundle:
-                        variables['vpnctl_release_bundle'] = {'id': bundle.manifest['bundle_id'], 'path': str(bundle.path)}
-                    activation = invoke('apply.yml', one, variables)
-                    outcome['activate'] = asdict(activation.nodes[node.id])
-                    observed = activation.nodes[node.id].activation or {}
-                    if activation.returncode or not observed.get('success') or observed.get('release_id') != releases[node.id].id:
-                        error = 'Node activation or path verification failed'
-                    else:
-                        firewall = invoke('firewall.yml', one, {})
-                        outcome['firewall'] = asdict(firewall.nodes[node.id])
-                        if firewall.returncode:
-                            error = 'Firewall reconciliation failed after activation'
-            success = error is None
-            if success:
-                ready.add(node.id)
-            record_result(store, node.id, desired, observed_release=desired if success else None, path_verified=success, error=error,
-                          geodata={'bundle_id': bundle.manifest['bundle_id'], 'updated_at': datetime.now(timezone.utc).isoformat(), 'hold': False}
-                          if success and bundle else None)
+        save_snapshot(store, network, state, desired, releases, bundle, generated)
+        report = activate_releases(network, store, desired, generated, releases, bundle, playbooks, runner)
+        if report['success']:
             state = store.read()
-            if success:
-                state['nodes'][node.id]['node_release'] = releases[node.id].id
-                store.save(state)
-            outcome.update(success=success, error=error)
-            report['nodes'][node.id] = outcome
-            report['success'] &= success
-        record_activation(store, network, desired)
-        atomic_json(store.directory / 'apply-result.json', report)
+            state['deployments'][desired]['verified'] = True
+            state['active_deployment'] = desired
+            store.save(state)
         return report
+
+
+def activate_releases(network, store, desired, generated, releases, bundle, playbooks, runner, *,
+                      prepare=True, credentials=None, report_name='apply-result.json'):
+    stage_desired(store, network, desired)
+    report = {'config_revision': desired, 'nodes': {}, 'success': True}
+    ready = set()
+    def invoke(playbook, hosts, variables):
+        try:
+            return runner(playbooks / playbook, hosts, variables, store.directory)
+        except DeploymentError:
+            return RunResult('failed', 1, {node: NodeResult(status='failed', failures=1) for node in hosts['all']['hosts']})
+    for node in sorted(network.nodes, key=lambda item: (item.role != 'exit', item.id)):
+        dependencies = {connection.node for connection in network.connections if node.id in connection.sources}
+        error = None
+        outcome = {}
+        one = {'all': {'hosts': {node.id: generated['all']['hosts'][node.id]}}}
+        if dependencies - ready:
+            error = 'A required exit did not pass activation checks'
+        else:
+            preparation = invoke('prepare.yml' if prepare else 'firewall.yml', one, {'vpnctl_base_preserve_listeners': True})
+            outcome['prepare'] = asdict(preparation.nodes[node.id])
+            if preparation.returncode:
+                error = 'Node preparation failed'
+            else:
+                one['all']['hosts'][node.id]['ansible_user'] = 'vpnadmin'
+                state = store.read()
+                state['nodes'][node.id]['admin_user'] = 'vpnadmin'
+                store.save(state)
+                variables = {'vpnctl_release_source': str(releases[node.id].path), 'vpnctl_release_id': releases[node.id].id}
+                if bundle:
+                    variables['vpnctl_release_bundle'] = {'id': bundle.manifest['bundle_id'], 'path': str(bundle.path)}
+                activation = invoke('apply.yml', one, variables)
+                outcome['activate'] = asdict(activation.nodes[node.id])
+                observed = activation.nodes[node.id].activation or {}
+                if activation.returncode or not observed.get('success') or observed.get('release_id') != releases[node.id].id:
+                    error = 'Node activation or path verification failed'
+                else:
+                    firewall = invoke('firewall.yml', one, {})
+                    outcome['firewall'] = asdict(firewall.nodes[node.id])
+                    if firewall.returncode:
+                        error = 'Firewall reconciliation failed after activation'
+        success = error is None
+        if success:
+            ready.add(node.id)
+        record_result(store, node.id, desired, observed_release=desired if success else None, path_verified=success, error=error,
+                      geodata={'bundle_id': bundle.manifest['bundle_id'], 'updated_at': datetime.now(timezone.utc).isoformat(), 'hold': False}
+                      if success and bundle else None)
+        state = store.read()
+        if success:
+            state['nodes'][node.id]['node_release'] = releases[node.id].id
+            store.save(state)
+        outcome.update(success=success, error=error)
+        report['nodes'][node.id] = outcome
+        report['success'] &= success
+    record_activation(store, network, desired, credentials=credentials)
+    atomic_json(store.directory / report_name, report)
+    return report
