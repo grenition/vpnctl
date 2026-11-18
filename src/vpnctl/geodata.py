@@ -146,8 +146,8 @@ def parse_sources(raw: object, *, lab: bool) -> Geodata:
         categories = {}
         for group in ('russian', 'foreign'):
             categories[group] = tuple(sorted(strings(mapping.get(group, list(default.categories[group])), 'geodata category names')))
-            if any(not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', category) for category in categories[group]):
-                raise ConfigError('Geodata category names must contain lowercase letters, digits, hyphens or underscores')
+            if any(not re.fullmatch(r'[a-z0-9][a-z0-9_!-]*', category) for category in categories[group]):
+                raise ConfigError('Geodata category names must contain lowercase letters, digits, hyphens, underscores or exclamation marks')
         if set(categories['russian']) & set(categories['foreign']):
             raise ConfigError('Russian and foreign geodata categories overlap')
         source = Source(provider, location, artifact, categories, text(item.get('release', 'latest'), 'geodata release'),

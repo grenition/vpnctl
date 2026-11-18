@@ -1,6 +1,7 @@
 import base64
 from ipaddress import ip_address
 import json
+import os
 from pathlib import Path
 import secrets
 import subprocess
@@ -170,12 +171,13 @@ class XrayAdapter:
         }
 
 
-def validate_config(executable: Path, config: Path, *, timeout: int = 15) -> None:
+def validate_config(executable: Path, config: Path, *, timeout: int = 15, geodata: Path | None = None) -> None:
     try:
         version = subprocess.run([str(executable), "version"], capture_output=True, text=True, timeout=timeout, check=True)
         if not version.stdout.startswith(f"Xray {ENGINE_VERSION} "):
             raise CompatibilityError(f"Configuration checks require Xray {ENGINE_VERSION}")
-        result = subprocess.run([str(executable), "run", "-test", "-config", str(config)], capture_output=True, timeout=timeout)
+        environment = os.environ | ({'XRAY_LOCATION_ASSET': str(geodata)} if geodata is not None else {})
+        result = subprocess.run([str(executable), "run", "-test", "-config", str(config)], capture_output=True, timeout=timeout, env=environment)
     except (OSError, subprocess.SubprocessError):
         raise CompatibilityError("Pinned Xray validation could not run") from None
     if result.returncode:
