@@ -88,6 +88,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertFalse(report['success'])
         self.assertTrue(report['nodes']['exit-1']['success'])
         self.assertEqual(self.calls, [('exit-1', 'prepare.yml'), ('exit-1', 'apply.yml'), ('exit-1', 'firewall.yml'),
+                                     ('exit-1', 'geodata.yml'),
                                      ('exit-2', 'prepare.yml'), ('exit-2', 'apply.yml')])
         self.assertEqual(self.store.read()['nodes']['entry-1']['applied_release'], previous)
         self.assertEqual(self.store.read()['access'][self.credential]['status'], 'pending')

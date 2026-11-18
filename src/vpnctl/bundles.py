@@ -72,7 +72,7 @@ def verify_bundle(path: Path, expected: dict) -> None:
                 raise GeodataError('Stored geodata file failed checksum verification')
 
 
-def prepare_bundle(network, directory: Path, validate, *, metadata=fetch_json, download=retrieve) -> Bundle:
+def resolve_assets(network, metadata=fetch_json):
     if network.geodata is None:
         raise GeodataError('Geodata sources are not configured')
     assets = {kind: providers.get(source).resolve(source, metadata)
@@ -82,6 +82,11 @@ def prepare_bundle(network, directory: Path, validate, *, metadata=fetch_json, d
              for kind, asset in assets.items()}
     manifest = {'schema_version': 1, 'files': files, 'policy_revision': digest(asdict(network.policy))}
     manifest['bundle_id'] = digest(manifest)
+    return assets, manifest
+
+
+def prepare_bundle(network, directory: Path, validate, *, metadata=fetch_json, download=retrieve, resolved=None) -> Bundle:
+    assets, manifest = resolved if resolved is not None else resolve_assets(network, metadata)
     private_directory(directory)
     destination = directory / manifest['bundle_id']
     if destination.exists():

@@ -18,7 +18,7 @@
     - name: Install isolated test service
       ansible.builtin.template:
         src: roles/vpnctl_base/templates/vpnctl-xray.service.j2
-        dest: /etc/systemd/system/vpnctl-activation-test.service
+        dest: "/etc/systemd/system/{{ vpnctl_release_unit }}.service"
         owner: root
         group: root
         mode: "0644"

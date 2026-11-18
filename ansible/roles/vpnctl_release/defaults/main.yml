@@ -4,3 +4,4 @@ vpnctl_release_data: /var/lib/vpnctl
 vpnctl_release_unit: vpnctl-xray
 vpnctl_release_runtime_source: "{{ playbook_dir }}/../src/vpnctl/node_runtime.py"
 vpnctl_release_bundle: {}
+vpnctl_release_updates: false

@@ -151,19 +151,25 @@ class Runtime:
         self.root = Path(root).absolute()
         self.data = Path(data).absolute()
         self.service = service
+        self._locked = False
 
     @contextmanager
     def lock(self):
         secure(self.root, directory=True)
         descriptor = os.open(self.root / '.activation.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        acquired = False
         try:
             secure(self.root / '.activation.lock')
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise ActivationError('Another node operation holds the activation lock') from None
+            acquired = True
+            self._locked = True
             yield
         finally:
+            if acquired:
+                self._locked = False
             os.close(descriptor)
 
     def release(self, release_id, bundle_id, candidate=None):
@@ -173,7 +179,8 @@ class Runtime:
         if digest(manifest) != release_id or manifest.get('schema_version') != 1:
             raise ActivationError('Release manifest does not match its identity')
         hashes = manifest.get('files', {})
-        if set(hashes) != {'config.json', 'check.json'} or not manifest.get('health'):
+        required = {'config.json', 'check.json'} | ({'update.json'} if manifest.get('geodata_updates') else set())
+        if set(hashes) != required or not manifest.get('health'):
             raise ActivationError('Release requires configuration and path checks')
         verify_files(release, hashes)
         for check in manifest['health']:
@@ -253,57 +260,66 @@ class Runtime:
             self.point(None)
             self.service.stop()
 
-    def activate(self, release_id, bundle_id=None, candidate=None):
-        with self.lock():
-            journal = self.root / 'transaction.json'
-            if journal.exists():
-                previous = read_json(journal)['previous']
-                self.restore(previous)
-                journal.unlink()
-                sync(self.root)
-            previous = self.current()
-            pair = {'release_id': release_id, 'bundle_id': bundle_id}
-            if candidate is not None:
-                candidate = Path(candidate).absolute()
-                if candidate.parent != self.root / 'staging':
-                    raise ActivationError('Candidate must reside in the node staging directory')
-                secure(candidate.parent, directory=True)
-                self.release(**pair, candidate=candidate)
-                destination = self.root / 'releases' / identity(release_id)
-                if not destination.exists():
-                    candidate.rename(destination)
-                    sync(destination.parent)
-            release, manifest, geodata = self.release(**pair)
-            if pair == previous:
-                try:
-                    self.service.healthy(release, manifest, geodata)
-                    return {'success': True, 'changed': False, **pair}
-                except ActivationError:
-                    pass
-            self.save_pair(pair, release, geodata)
-            write_json(journal, {'previous': previous, 'candidate': pair})
-            try:
-                self.point(pair)
-                self.service.restart()
-                self.service.healthy(release, manifest, geodata)
-            except (ActivationError, OSError, ValueError, KeyError, TypeError):
-                restored = False
-                try:
-                    self.restore(previous)
-                    restored = True
-                except (ActivationError, OSError, ValueError, KeyError, TypeError):
-                    pass
-                result = {'success': False, 'changed': True, 'rollback_succeeded': restored, 'active': self.current()}
-                write_json(self.root / 'status.json', result)
-                if restored:
-                    journal.unlink()
-                    sync(self.root)
-                return result
-            result = {'success': True, 'changed': True, **pair}
-            write_json(self.root / 'status.json', result)
+    def recover(self):
+        journal = self.root / 'transaction.json'
+        if journal.exists():
+            previous = read_json(journal)['previous']
+            self.restore(previous)
             journal.unlink()
             sync(self.root)
+
+    def activate(self, release_id, bundle_id=None, candidate=None):
+        with self.lock():
+            return self.activate_locked(release_id, bundle_id, candidate)
+
+    def activate_locked(self, release_id, bundle_id=None, candidate=None):
+        if not self._locked:
+            raise ActivationError('Activation requires the shared node lock')
+        self.recover()
+        journal = self.root / 'transaction.json'
+        previous = self.current()
+        pair = {'release_id': release_id, 'bundle_id': bundle_id}
+        if candidate is not None:
+            candidate = Path(candidate).absolute()
+            if candidate.parent != self.root / 'staging':
+                raise ActivationError('Candidate must reside in the node staging directory')
+            secure(candidate.parent, directory=True)
+            self.release(**pair, candidate=candidate)
+            destination = self.root / 'releases' / identity(release_id)
+            if not destination.exists():
+                candidate.rename(destination)
+                sync(destination.parent)
+        release, manifest, geodata = self.release(**pair)
+        if pair == previous:
+            try:
+                self.service.healthy(release, manifest, geodata)
+                return {'success': True, 'changed': False, **pair}
+            except ActivationError:
+                pass
+        self.save_pair(pair, release, geodata)
+        write_json(journal, {'previous': previous, 'candidate': pair})
+        try:
+            self.point(pair)
+            self.service.restart()
+            self.service.healthy(release, manifest, geodata)
+        except (ActivationError, OSError, ValueError, KeyError, TypeError):
+            restored = False
+            try:
+                self.restore(previous)
+                restored = True
+            except (ActivationError, OSError, ValueError, KeyError, TypeError):
+                pass
+            result = {'success': False, 'changed': True, 'rollback_succeeded': restored, 'active': self.current()}
+            write_json(self.root / 'status.json', result)
+            if restored:
+                journal.unlink()
+                sync(self.root)
             return result
+        result = {'success': True, 'changed': True, **pair}
+        write_json(self.root / 'status.json', result)
+        journal.unlink()
+        sync(self.root)
+        return result
 
 
 def main(argv=None):

@@ -26,6 +26,8 @@ class Geodata:
     geosite: Source = field(default_factory=lambda: Source('github-release', 'runetfreedom/russia-v2ray-rules-dat', 'geosite.dat',
                                                          {'russian': ('category-ru', 'ru-available-only-inside'), 'foreign': ()}))
     geoip: Source = field(default_factory=lambda: Source('github-release', 'Loyalsoldier/geoip', 'geoip.dat', {'russian': ('ru',), 'foreign': ()}))
+    update_interval_seconds: int = 21600
+    update_jitter_seconds: int = 300
 
     def references(self, kind: str, group: str) -> tuple[str, ...]:
         return tuple(f'ext:{kind}.dat:{category}' for category in getattr(self, kind).categories[group])
@@ -137,7 +139,7 @@ providers.register('manifest', ManifestRelease())
 
 
 def parse_sources(raw: object, *, lab: bool) -> Geodata:
-    raw = table(raw, 'geodata', {'geosite', 'geoip'})
+    raw = table(raw, 'geodata', {'geosite', 'geoip', 'update_interval_seconds', 'update_jitter_seconds'})
     defaults = Geodata()
     selected = {}
     for kind in ('geosite', 'geoip'):
@@ -164,4 +166,10 @@ def parse_sources(raw: object, *, lab: bool) -> Geodata:
                         identifier(item.get('format', 'xray-dat'), 'geodata format'))
         providers.get(source)
         selected[kind] = source
-    return Geodata(**selected)
+    interval = raw.get('update_interval_seconds', 21600)
+    if type(interval) is not int or not 60 <= interval <= 604800:
+        raise ConfigError('Geodata update interval must be between 60 seconds and 7 days')
+    jitter = raw.get('update_jitter_seconds', 300)
+    if type(jitter) is not int or not 0 <= jitter <= 604800:
+        raise ConfigError('Geodata update jitter must be between zero and 7 days')
+    return Geodata(**selected, update_interval_seconds=interval, update_jitter_seconds=jitter)

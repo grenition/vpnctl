@@ -61,7 +61,7 @@
         owner: root
         group: vpnxray
         mode: "0640"
-      loop: [config.json, check.json, manifest.json]
+      loop: "{{ ['config.json', 'check.json', 'manifest.json'] + (['update.json'] if vpnctl_release_updates else []) }}"
       no_log: true
       diff: false
       changed_when: false

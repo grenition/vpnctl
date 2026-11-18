@@ -1,0 +1,8 @@
+---
+vpnctl_geodata_enabled: false
+vpnctl_geodata_interval: 21600
+vpnctl_geodata_jitter: 300
+vpnctl_geodata_root: /etc/vpnctl
+vpnctl_geodata_data: /var/lib/vpnctl
+vpnctl_geodata_engine_unit: vpnctl-xray
+vpnctl_geodata_unit: vpnctl-geodata

@@ -1,0 +1,17 @@
+[Unit]
+Description=vpnctl geodata update
+After=network-online.target {{ vpnctl_geodata_engine_unit }}.service
+Wants=network-online.target
+ConditionPathExists={{ vpnctl_geodata_root }}/current/config.json
+
+[Service]
+Type=oneshot
+Environment=PYTHONPATH=/usr/local/lib/vpnctl/node/{{ vpnctl_geodata_package_id }}.zip
+ExecStart=/usr/local/lib/vpnctl/node/venv/bin/python -m vpnctl.node_update --engine /usr/local/lib/vpnctl/xray/{{ vpnctl_base_xray_version }}/xray --root {{ vpnctl_geodata_root }} --data {{ vpnctl_geodata_data }} --unit {{ vpnctl_geodata_engine_unit }}
+UMask=0077
+TimeoutStartSec=15min
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths={{ vpnctl_geodata_root }} {{ vpnctl_geodata_data }}
+NoNewPrivileges=true

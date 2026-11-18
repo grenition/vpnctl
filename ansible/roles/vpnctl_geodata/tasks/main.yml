@@ -1,0 +1,90 @@
+---
+- name: Inspect the existing geodata timer
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ vpnctl_geodata_unit }}.timer"
+  register: vpnctl_geodata_timer
+
+- name: Stop updates when the active release does not enable them
+  ansible.builtin.systemd_service:
+    name: "{{ vpnctl_geodata_unit }}.timer"
+    enabled: false
+    state: stopped
+  when: not vpnctl_geodata_enabled and vpnctl_geodata_timer.stat.exists
+
+- name: Install configured autonomous updates
+  when: vpnctl_geodata_enabled | bool
+  block:
+    - name: Validate the timer and runtime identity
+      ansible.builtin.assert:
+        that:
+          - vpnctl_geodata_interval | int >= 60
+          - vpnctl_geodata_interval | int <= 604800
+          - vpnctl_geodata_jitter | int >= 0
+          - vpnctl_geodata_jitter | int <= 604800
+          - vpnctl_geodata_package_id is match('^[0-9a-f]{64}$')
+        quiet: true
+
+    - name: Install isolated Python environment support
+      ansible.builtin.apt:
+        name: python3-venv
+        state: present
+
+    - name: Create the node runtime directory
+      ansible.builtin.file:
+        path: /usr/local/lib/vpnctl/node
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Copy the immutable node runtime package
+      ansible.builtin.copy:
+        src: "{{ vpnctl_geodata_package_source }}"
+        dest: "/usr/local/lib/vpnctl/node/{{ vpnctl_geodata_package_id }}.zip"
+        owner: root
+        group: root
+        mode: "0644"
+        force: false
+
+    - name: Verify the runtime package checksum
+      ansible.builtin.stat:
+        path: "/usr/local/lib/vpnctl/node/{{ vpnctl_geodata_package_id }}.zip"
+        checksum_algorithm: sha256
+      register: vpnctl_geodata_package
+
+    - name: Require the generated runtime package identity
+      ansible.builtin.assert:
+        that: vpnctl_geodata_package.stat.checksum == vpnctl_geodata_package_id
+        quiet: true
+
+    - name: Copy pinned node dependency checksums
+      ansible.builtin.copy:
+        src: requirements.txt
+        dest: /usr/local/lib/vpnctl/node/requirements.txt
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Install the pinned geodata parser in an isolated environment
+      ansible.builtin.pip:
+        requirements: /usr/local/lib/vpnctl/node/requirements.txt
+        virtualenv: /usr/local/lib/vpnctl/node/venv
+        virtualenv_command: /usr/bin/python3 -m venv
+        extra_args: "--require-hashes --only-binary=:all:"
+
+    - name: Install the updater service and timer
+      ansible.builtin.template:
+        src: "vpnctl-geodata.{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ vpnctl_geodata_unit }}.{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [service, timer]
+      register: vpnctl_geodata_units
+
+    - name: Enable the configured timer
+      ansible.builtin.systemd_service:
+        name: "{{ vpnctl_geodata_unit }}.timer"
+        enabled: true
+        daemon_reload: true
+        state: "{{ 'restarted' if vpnctl_geodata_units.changed else 'started' }}"

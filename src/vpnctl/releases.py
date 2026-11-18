@@ -17,12 +17,16 @@ class Release:
 
 
 def save_release(directory: Path, config: dict, check: dict, *, engine_version: str,
-                 config_revision: str, policy_revision: str, health: list[dict], geodata_required: bool) -> Release:
+                 config_revision: str, policy_revision: str, health: list[dict], geodata_required: bool, updates: dict | None = None) -> Release:
     contents = {name: (json.dumps(value, sort_keys=True, indent=2) + '\n').encode()
                 for name, value in (('config.json', config), ('check.json', check))}
+    if updates is not None:
+        contents['update.json'] = (json.dumps(updates, sort_keys=True, indent=2) + '\n').encode()
     manifest = {'schema_version': 1, 'engine_version': engine_version, 'config_revision': config_revision,
                 'policy_revision': policy_revision, 'geodata_required': geodata_required, 'health': health,
                 'files': {name: hashlib.sha256(content).hexdigest() for name, content in contents.items()}}
+    if updates is not None:
+        manifest['geodata_updates'] = True
     release_id = digest(manifest)
     private_directory(directory)
     destination = directory / release_id

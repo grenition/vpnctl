@@ -1,0 +1,8 @@
+---
+- name: Reconcile autonomous geodata updates
+  hosts: all
+  become: true
+  gather_facts: false
+  vars_files: [roles/vpnctl_base/defaults/main.yml]
+  roles:
+    - vpnctl_geodata

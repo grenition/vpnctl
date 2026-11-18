@@ -75,6 +75,18 @@ class GeodataTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(GeodataError):
                 providers.get(source).resolve(replace(source, release='v1'), lambda _: release | invalid)
 
+    def test_timer_settings_and_bounds(self):
+        defaults = parse_sources({}, lab=False)
+        self.assertEqual(defaults.update_interval_seconds, 21600)
+        self.assertEqual(defaults.update_jitter_seconds, 300)
+        custom = parse_sources({'update_interval_seconds': 60, 'update_jitter_seconds': 0}, lab=False)
+        self.assertEqual((custom.update_interval_seconds, custom.update_jitter_seconds), (60, 0))
+        for key, invalid in (('update_interval_seconds', 59), ('update_interval_seconds', True),
+                             ('update_interval_seconds', 604801), ('update_jitter_seconds', -1),
+                             ('update_jitter_seconds', 604801), ('update_jitter_seconds', False)):
+            with self.subTest(key=key, value=invalid), self.assertRaises(VpnctlError):
+                parse_sources({key: invalid}, lab=False)
+
     def test_manifest_provider_and_invalid_configuration(self):
         source = parse_sources({'geosite': {'provider': 'manifest', 'location': 'https://mirror.test/releases.json'}}, lab=False).geosite
         manifest = {'version': '2026-11-18', 'files': {'geosite.dat': {'url': 'https://mirror.test/2026-11-18/sites.dat', 'sha256': 'b' * 64}}}
