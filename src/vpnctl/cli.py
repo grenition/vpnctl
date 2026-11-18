@@ -29,6 +29,14 @@ def main(argv: list[str] | None = None) -> int:
     access_commands = access.add_subparsers(dest="access_command", required=True)
     access_issue = access_commands.add_parser("issue", help="Save new access before deployment")
     access_issue.add_argument("--entry", action="append", help="Restrict to this entry; repeat for multiple entries (default: all, including future entries)")
+    access_commands.add_parser('list', help='List saved access status without credentials')
+    access_export = access_commands.add_parser('export', help='Export a protected full JSON profile and Happ HTTP metadata')
+    access_export.add_argument('--access-index', type=int, help='Number shown by access list; optional for a single saved access')
+    access_export.add_argument('--output-dir', type=Path, help='Owner-only export directory (default: state directory/profiles)')
+    access_export.add_argument('--format', choices=['xray-json', 'vless-uri'], default='xray-json')
+    access_export.add_argument('--connection', help='Entry listener ID for diagnostic VLESS URI export')
+    access_export.add_argument('--socks-port', type=int, default=10808)
+    access_export.add_argument('--json', action='store_true')
     lab = commands.add_parser("lab", help="Manage project-owned local VMs")
     lab_commands = lab.add_subparsers(dest="lab_command", required=True)
     lab_up = lab_commands.add_parser("up", help="Start the desired Lima nodes and check connectivity")
@@ -43,8 +51,26 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "access":
             from vpnctl.access import issue
             network = load_network(args.network)
-            issue(StateStore(args.state_dir, network.project_id), network, args.entry)
-            print("Saved new access in protected state; activation remains pending.")
+            store = StateStore(args.state_dir, network.project_id)
+            if args.access_command == 'issue':
+                issue(store, network, args.entry)
+                print("Saved new access in protected state; activation remains pending.")
+            elif args.access_command == 'list':
+                from vpnctl.profiles import access_list
+                for index, (_, item) in enumerate(access_list(store.read()), 1):
+                    print(f"{index}: {item.get('status', 'pending')}; created={item.get('created_at', 'unknown')}; entries={item.get('entries', 'all')}")
+            else:
+                from vpnctl.profiles import export
+                report = export(network, store, access_index=args.access_index, output=args.output_dir, format=args.format,
+                                connection_id=args.connection, socks_port=args.socks_port)
+                if args.json:
+                    print(json.dumps(redact(report), indent=2))
+                else:
+                    print(f"Exported protected files: {redact(report['directory'])}")
+                    if report['full_policy']:
+                        print('Happ automatic delivery requires the accompanying HTTP headers; this client build remains unverified.')
+                    else:
+                        print('Diagnostic URI only: it does not include the full routing, DNS or failover policy.')
         elif args.command == "lab":
             from vpnctl.lima import Lima
             network = load_network(args.network)

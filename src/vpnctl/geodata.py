@@ -45,6 +45,8 @@ class ReleaseProvider(Protocol):
 
     def resolve(self, source: Source, fetch_json: Callable[[str], dict]) -> Asset: ...
 
+    def client_url(self, source: Source, asset: dict) -> str: ...
+
 
 def resource_url(value: object, *, allow_http: bool = False) -> str:
     value = text(value, 'geodata URL')
@@ -72,6 +74,11 @@ def resolved_asset(source: Source, version: object, url: object, checksum: objec
 class GitHubRelease:
     formats = frozenset({'xray-dat'})
 
+    def client_url(self, source: Source, asset: dict) -> str:
+        if source.release == 'latest':
+            return f'https://github.com/{source.location}/releases/latest/download/{quote(source.artifact, safe="")}'
+        return asset['url']
+
     def resolve(self, source: Source, fetch_json: Callable[[str], dict]) -> Asset:
         release_path = 'latest' if source.release == 'latest' else 'tags/' + quote(source.release, safe='')
         response = fetch_json(f'https://api.github.com/repos/{source.location}/releases/{release_path}')
@@ -90,6 +97,9 @@ class GitHubRelease:
 
 class ManifestRelease:
     formats = frozenset({'xray-dat'})
+
+    def client_url(self, source: Source, asset: dict) -> str:
+        return asset['url']
 
     def resolve(self, source: Source, fetch_json: Callable[[str], dict]) -> Asset:
         response = fetch_json(source.location)
