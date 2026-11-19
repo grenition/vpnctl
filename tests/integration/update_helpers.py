@@ -20,10 +20,10 @@ class UpdateProbe:
     data = '/var/lib/' + unit
     port = 18765
 
-    def __init__(self):
-        self.probe = DNSProbe(Policy(), DNS())
+    def __init__(self, *, lab=None, node='exit-1'):
+        self.probe = DNSProbe(Policy(), DNS(), lab=lab)
         self.lab = self.probe.lab
-        self.node = 'exit-1'
+        self.node = node
         self.address = self.lab.state['resources'][self.node]['addresses']['mesh']
         self.connection = replace(self.probe.exit, listen='127.0.0.1')
         sources = parse_sources({kind: {'provider': 'manifest', 'location': f'http://127.0.0.1:{self.port}/current/{kind}.json',
@@ -42,7 +42,9 @@ class UpdateProbe:
         sites.entry.add(code='LOCAL').domain.add(type=2, value=russian_domain)
         sites.entry.add(code='REMOTE').domain.add(type=2, value=version + '.foreign.test')
         ips = MESSAGES['geoip']()
-        ips.entry.add(code='LOCAL').cidr.add(ip=bytes([203, 0, 113, 0]), prefix=24)
+        ips.entry.add(code='LOCAL').cidr.add(ip=bytes([192, 0, 2, 0] if self.network.geodata.geoip.categories['foreign'] else [203, 0, 113, 0]), prefix=24)
+        if self.network.geodata.geoip.categories['foreign']:
+            ips.entry.add(code='REMOTE').cidr.add(ip=bytes([203, 0, 113, 180 + int(version[1:])]), prefix=32)
         self.files = {'geosite': sites.SerializeToString(), 'geoip': ips.SerializeToString()}
         documents = {}
         for kind, content in self.files.items():
@@ -61,9 +63,12 @@ link=root/'.next';link.unlink(missing_ok=True);link.symlink_to(version);os.repla
 '''
         self.remote('sudo', 'python3', '-c', script, self.data + '/provider', version, json.dumps(documents))
 
-    def prepare(self, network=None):
+    def prepare(self, network=None, *, direct_allow=()):
         network = network or self.network
         server = json.loads(self.probe.adapter.generate(network, self.connection, self.probe.state).artifacts[0].content)
+        if direct_allow:
+            direct = next(item for item in server['outbounds'] if item['tag'] == 'direct')
+            direct['settings']['finalRules'].extend(direct_allow)
         outbound = self.probe.adapter.outbound(network, self.connection, self.probe.state,
                                                self.probe.state['service_secrets'][self.connection.id]['uuid'], client=False)
         outbound['settings']['vnext'][0]['address'] = '127.0.0.1'

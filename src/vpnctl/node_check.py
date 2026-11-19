@@ -6,8 +6,8 @@ import runpy
 import subprocess
 
 
-def observe(root=Path('/etc/vpnctl'), data=Path('/var/lib/vpnctl')):
-    process = subprocess.run(['systemctl', 'is-active', 'vpnctl-xray'], capture_output=True, text=True, timeout=5)
+def observe(root=Path('/etc/vpnctl'), data=Path('/var/lib/vpnctl'), unit='vpnctl-xray'):
+    process = subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True, timeout=5)
     result = {'service': process.stdout.strip(), 'paths': []}
     if not (root / 'node_runtime.py').is_file():
         return result
@@ -23,7 +23,7 @@ def observe(root=Path('/etc/vpnctl'), data=Path('/var/lib/vpnctl')):
     if runtime['digest'](manifest) != pair['release_id']:
         raise ValueError('Invalid release')
     version = manifest['engine_version']
-    service = runtime['Service'](Path('/usr/local/lib/vpnctl/xray') / version / 'xray', 'vpnctl-xray')
+    service = runtime['Service'](Path('/usr/local/lib/vpnctl/xray') / version / 'xray', unit)
     result.update(config_revision=manifest['config_revision'], engine_version=version)
     bundle = None
     control = node.control()
