@@ -15,6 +15,7 @@ from vpnctl.node_runtime import ActivationError
 from vpnctl.network import SSH
 from vpnctl.node_package import build_package
 from vpnctl.releases import save_release
+from vpnctl.retirement import begin_transitions, finish_transitions, grace_listeners
 from vpnctl.revisions import record_result, revision, stage_desired
 from vpnctl.snapshots import save_snapshot, verify_snapshot
 from vpnctl.state import atomic_json
@@ -68,12 +69,14 @@ def prepare_inventory(network, state, *, public_key=None, admin_cidrs=(), admini
     return generated
 
 
-def apply(network, store, *, public_key=None, admin_cidrs=(), playbooks=None, engine=None, runner=run_playbook):
+def apply(network, store, *, public_key=None, admin_cidrs=(), playbooks=None, engine=None, runner=run_playbook, grace_seconds=86400):
     if network.project_id != store.project_id:
         raise DeploymentError('State belongs to a different project')
+    requested = network
+    network = requested.serving()
     registry.validate(network, export_format=None)
-    if not network.nodes or any(node.desired_state != 'active' for node in network.nodes):
-        raise DeploymentError('Apply requires active nodes; retirement is a separate operation')
+    if not network.nodes:
+        raise DeploymentError('Apply requires at least one serving node')
     selected = {}
     for node in network.nodes:
         connections = sorted((connection for connection in network.connections if connection.node == node.id), key=lambda item: item.id)
@@ -85,9 +88,12 @@ def apply(network, store, *, public_key=None, admin_cidrs=(), playbooks=None, en
             raise DeploymentError(f'Node {node.id}: checks must cover every required traffic path')
     playbooks = playbooks or Path(__file__).resolve().parents[2] / 'ansible'
     with store.lock():
+        begin_transitions(requested, store, grace_seconds)
         state = store.read()
         desired = revision(network, state)
         generated = prepare_inventory(network, state, public_key=public_key, admin_cidrs=admin_cidrs)
+        desired_firewall = {node: list(host['vpnctl_base_listeners']) for node, host in generated['all']['hosts'].items()}
+        grace_listeners(store, state, requested, generated)
         for name in sorted({connection.adapter for connection in network.connections}):
             state = registry.get(name).prepare_secrets(store, network)
         bundle = None
@@ -122,6 +128,19 @@ def apply(network, store, *, public_key=None, admin_cidrs=(), playbooks=None, en
         report = activate_releases(network, store, desired, generated, releases, bundle, playbooks, runner)
         if report['success']:
             verify_snapshot(store, desired)
+        finish_transitions(requested, store, report, runner)
+        if any(node.desired_state == 'absent' for node in requested.nodes):
+            final_hosts = {key: dict(host, vpnctl_base_listeners=list(desired_firewall[key]))
+                           for key, host in generated['all']['hosts'].items()}
+            grace_listeners(store, store.read(), requested, {'all': {'hosts': final_hosts}})
+            for key, host in final_hosts.items():
+                if host['vpnctl_base_listeners'] == generated['all']['hosts'][key]['vpnctl_base_listeners']:
+                    continue
+                result = runner(playbooks / 'firewall.yml', {'all': {'hosts': {key: host}}}, {}, store.directory)
+                if result.returncode:
+                    report['nodes'][key].update(success=False, error='Retired ingress firewall cleanup failed')
+                    report['success'] = False
+        atomic_json(store.directory / 'apply-result.json', report)
         return report
 
 

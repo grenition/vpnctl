@@ -114,6 +114,16 @@ class LimaTests(unittest.TestCase):
         with self.assertRaisesRegex(DeploymentError, "host key changed"):
             self.provider.up(self.network)
 
+    def test_replaced_vm_cannot_be_removed_or_stopped(self):
+        self.provider.up(self.network)
+        resource = self.store.read()['resources']['entry-1']
+        self.provider.host_key = 'replacement'
+        with self.assertRaisesRegex(DeploymentError, 'host key'):
+            self.provider.remove('entry-1', resource)
+        with self.assertRaisesRegex(DeploymentError, 'host key'):
+            self.provider.down()
+        self.assertFalse(any(call[0] in ('stop', 'delete') for call in self.provider.calls))
+
     def test_existing_subnet_overlap_fails_before_creation(self):
         self.provider.networks.append({"name": "foreign-network", "gateway": "192.168.108.254", "netmask": "255.255.255.0"})
         with self.assertRaisesRegex(DeploymentError, "overlaps"):

@@ -96,6 +96,7 @@ def deploy_publication(network, store, state, release_id, source, manifest, runn
 
 
 def publish(network, store, *, access_index=None, socks_port=10808, runner=run_playbook, engine=None):
+    network = network.serving()
     hosting = network.publication
     if hosting is None:
         raise DeploymentError('Static publication is not configured')
@@ -150,6 +151,7 @@ def publish(network, store, *, access_index=None, socks_port=10808, runner=run_p
 
 
 def restore(network, store, release_id, *, runner=run_playbook):
+    network = network.serving()
     from vpnctl.node_runtime import identity
 
     try:

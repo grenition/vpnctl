@@ -95,6 +95,7 @@ def vless_uri(network, connection, state, credential):
 
 
 def export(network, store, *, access_index=None, output=None, format='xray-json', connection_id=None, socks_port=10808, engine=None):
+    network = network.serving()
     if network.project_id != store.project_id:
         raise StateError('State belongs to a different project')
     if format not in {'xray-json', 'vless-uri'} or not 1 <= socks_port <= 65535:

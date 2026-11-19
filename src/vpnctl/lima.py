@@ -30,7 +30,7 @@ class Lima:
         self.prefix = "vpnctl-" + hashlib.sha256(store.project_id.encode()).hexdigest()[:10]
 
     def command(self, *arguments: str) -> str:
-        timeout = self.timeout if arguments[0] in ("start", "stop") else min(self.timeout, 30)
+        timeout = self.timeout if arguments[0] in ("start", "stop", "delete") else min(self.timeout, 30)
         try:
             result = subprocess.run(["limactl", "--tty=false", *arguments], capture_output=True, text=True, timeout=timeout)
         except (OSError, subprocess.TimeoutExpired):
@@ -76,12 +76,30 @@ class Lima:
             raise DeploymentError(f'Node {node_id}: VM is outside the project mesh')
         return instance
 
+    def verify_instance_key(self, node_id, instance, known_hosts):
+        key = self.command('shell', instance['name'], 'cat', '/etc/ssh/ssh_host_ed25519_key.pub').split()[:2]
+        if not known_hosts.exists() or len(key) != 2 or known_hosts.read_text().split()[1:3] != key:
+            raise DeploymentError(f'Node {node_id}: VM host key does not match the project record')
+
+    def remove(self, node_id, resource):
+        instance = self.owned_instance(node_id, resource, self.instances())
+        known_hosts = self.store.directory / 'lab' / f'{node_id}.known_hosts'
+        if instance:
+            if instance['status'] != 'Running':
+                raise DeploymentError(f'Node {node_id}: start the VM to verify its identity before removal')
+            self.verify_instance_key(node_id, instance, known_hosts)
+            self.command('delete', '--force', instance['name'])
+        known_hosts.unlink(missing_ok=True)
+
     def down(self):
         with self.store.lock():
             state = self.store.read()
             existing = self.instances()
             selected = {key: self.owned_instance(key, value, existing)
-                        for key, value in state['resources'].items() if value.get('provider') == 'lima'}
+                        for key, value in state['resources'].items() if value.get('provider') == 'lima' and value.get('status') != 'removed'}
+            for node_id, instance in selected.items():
+                if instance and instance['status'] != 'Stopped':
+                    self.verify_instance_key(node_id, instance, self.store.directory / 'lab' / f'{node_id}.known_hosts')
             for node_id, instance in selected.items():
                 if instance and instance['status'] != 'Stopped':
                     self.command('stop', instance['name'])
@@ -104,7 +122,7 @@ class Lima:
                 name = f"{self.prefix}-{node.id}"
                 state = self.store.read()
                 recorded = state["resources"].get(node.id)
-                if name in existing and recorded is None:
+                if name in existing and (recorded is None or recorded.get('status') == 'removed'):
                     raise DeploymentError(f"Node {node.id}: VM name exists outside this state")
                 if recorded and recorded["name"] != name:
                     raise DeploymentError(f"Node {node.id}: VM identity changed")

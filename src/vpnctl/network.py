@@ -1,4 +1,4 @@
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from ipaddress import ip_address, ip_network
 from pathlib import Path
 import re
@@ -112,6 +112,21 @@ class Network:
     checks: tuple[Check, ...] = ()
     failover: Failover | None = None
     publication: Publication | None = None
+
+    def serving(self):
+        nodes = tuple(node for node in self.nodes if node.desired_state == 'active')
+        if len(nodes) == len(self.nodes):
+            return self
+        active = {node.id for node in nodes}
+        if self.publication and self.publication.node not in active:
+            raise ConfigError('Move the publication before retiring its host')
+        links = []
+        for link in self.connections:
+            sources = tuple(source for source in link.sources if source in active)
+            if link.node in active and (link.kind != 'service' or sources):
+                links.append(replace(link, sources=sources))
+        return replace(self, nodes=nodes, connections=tuple(links),
+                       checks=tuple(check for check in self.checks if check.node in active))
 
     def canonical(self) -> dict:
         result = asdict(self)

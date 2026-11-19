@@ -26,6 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     check_parser.add_argument('--json', action='store_true')
     apply_parser = commands.add_parser('apply', help='Prepare nodes and activate validated releases')
     apply_parser.add_argument('--admin-public-key', type=Path)
+    apply_parser.add_argument('--grace-seconds', type=int, default=86400, help='Time to preserve a newly draining node')
     apply_parser.add_argument('--admin-cidr', action='append', default=[])
     apply_parser.add_argument('--json', action='store_true')
     rollback_parser = commands.add_parser('rollback', help='Restore a verified saved deployment and its publication')
@@ -140,12 +141,15 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == 'apply':
             from vpnctl.deployment import apply
             network = load_network(args.network)
-            report = apply(network, StateStore(args.state_dir, network.project_id), public_key=args.admin_public_key, admin_cidrs=args.admin_cidr)
+            report = apply(network, StateStore(args.state_dir, network.project_id), public_key=args.admin_public_key, admin_cidrs=args.admin_cidr, grace_seconds=args.grace_seconds)
             if args.json:
                 print(json.dumps(report, indent=2))
             else:
                 for node, result in report['nodes'].items():
-                    print(f"{node}: {'verified' if result['success'] else result['error']}")
+                    status = result.get('state', 'verified') if result['success'] else result['error']
+                    print(f"{node}: {status}")
+                    if result.get('state') == 'draining':
+                        print(f"  Grace deadline (Unix time): {result['grace_deadline']:.0f}")
             return 0 if report['success'] else 1
         elif args.command == 'rollback':
             from vpnctl.rollback import rollback

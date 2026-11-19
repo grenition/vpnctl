@@ -27,6 +27,7 @@ def observe(node, state, timeout):
 
 
 def check(network, store, *, timeout=45, observer=None):
+    network = network.serving()
     if not 1 <= timeout <= 600:
         raise VpnctlError('Check timeout must be between 1 and 600 seconds per node')
     observer = observer or observe
