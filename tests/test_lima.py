@@ -31,7 +31,10 @@ class FakeLima(Lima):
         if args[0] == "start":
             name = args[2] if args[1] == "--name" else args[1]
             self.vms[name] = {"name": name, "status": "Running", "sshAddress": "127.0.0.1", "sshLocalPort": 60022,
-                              "IdentityFile": "/tmp/key", "config": {"user": {"name": "admin"}, "networks": [{"vzNAT": True, "macAddress": "52:55:55:00:00:01"}]}}
+                              "IdentityFile": "/tmp/key", "config": {"user": {"name": "admin"}, "networks": [{"lima": self.prefix}, {"vzNAT": True, "macAddress": "52:55:55:00:00:01"}]}}
+            return ""
+        if args[0] == "stop":
+            self.vms[args[1]]["status"] = "Stopped"
             return ""
         if args[0] == "edit":
             self.vms[args[1]]["config"]["images"] = json.loads(args[3].removeprefix(".images = "))
@@ -78,6 +81,27 @@ class LimaTests(unittest.TestCase):
         self.assertEqual(len(mesh_checks), 4)
         self.assertTrue(all(call[-1].startswith("192.168.108.") for call in mesh_checks))
         self.assertEqual(len([call for call in self.provider.calls if call[0] == "verify-ssh"]), 4)
+
+    def test_down_preserves_registry_and_foreign_vm(self):
+        self.provider.up(self.network)
+        before = self.store.read()
+        self.provider.vms['unrelated']['status'] = 'Running'
+        self.assertEqual(self.provider.down(), ['entry-1', 'exit-1'])
+        self.provider.down()
+        self.assertEqual(len([call for call in self.provider.calls if call[0] == 'stop']), 2)
+        self.assertEqual(self.provider.vms['unrelated']['status'], 'Running')
+        self.assertEqual(self.store.read()['access'], before['access'])
+        self.assertEqual(self.store.read()['service_secrets'], before['service_secrets'])
+        self.provider.up(self.network)
+        self.assertEqual(self.store.read(), before)
+
+    def test_down_checks_ownership_before_stopping_any_vm(self):
+        self.provider.up(self.network)
+        name = self.provider.prefix + '-exit-1'
+        self.provider.vms[name]['config']['networks'] = [{'lima': 'another-project'}]
+        with self.assertRaisesRegex(DeploymentError, 'outside the project mesh'):
+            self.provider.down()
+        self.assertFalse(any(call[0] == 'stop' for call in self.provider.calls))
 
     def test_foreign_name_collision_and_host_key_change_fail(self):
         name = self.provider.prefix + "-entry-1"

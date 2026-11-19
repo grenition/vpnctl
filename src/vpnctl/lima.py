@@ -11,7 +11,7 @@ import subprocess
 import yaml
 
 from vpnctl.ansible import DeploymentError
-from vpnctl.network import Network, SSH
+from vpnctl.network import Network, SSH, identifier
 from vpnctl.state import StateStore, atomic_json, private_directory
 
 
@@ -30,7 +30,7 @@ class Lima:
         self.prefix = "vpnctl-" + hashlib.sha256(store.project_id.encode()).hexdigest()[:10]
 
     def command(self, *arguments: str) -> str:
-        timeout = self.timeout if arguments[0] == "start" else min(self.timeout, 30)
+        timeout = self.timeout if arguments[0] in ("start", "stop") else min(self.timeout, 30)
         try:
             result = subprocess.run(["limactl", "--tty=false", *arguments], capture_output=True, text=True, timeout=timeout)
         except (OSError, subprocess.TimeoutExpired):
@@ -65,6 +65,29 @@ class Lima:
             state["resources"][key] = desired
             self.store.save(state)
             self.command("network", "create", self.prefix, "--mode=user-v2", "--gateway", str(self.gateway))
+
+    def owned_instance(self, node_id, resource, instances):
+        identifier(node_id, 'saved node ID')
+        name = f'{self.prefix}-{node_id}'
+        if resource.get('provider') != 'lima' or resource.get('name') != name:
+            raise DeploymentError(f'Node {node_id}: saved VM ownership mismatch')
+        instance = instances.get(name)
+        if instance and not any(link.get('lima') == self.prefix for link in instance['config'].get('networks', [])):
+            raise DeploymentError(f'Node {node_id}: VM is outside the project mesh')
+        return instance
+
+    def down(self):
+        with self.store.lock():
+            state = self.store.read()
+            existing = self.instances()
+            selected = {key: self.owned_instance(key, value, existing)
+                        for key, value in state['resources'].items() if value.get('provider') == 'lima'}
+            for node_id, instance in selected.items():
+                if instance and instance['status'] != 'Stopped':
+                    self.command('stop', instance['name'])
+                state['resources'][node_id]['status'] = 'stopped' if instance else 'missing'
+                self.store.save(state)
+            return sorted(selected)
 
     def up(self, network: Network) -> dict[str, SSH]:
         if platform.system() != "Darwin" or platform.machine() != "arm64":

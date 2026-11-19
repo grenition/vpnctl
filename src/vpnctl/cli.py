@@ -59,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     lab_up = lab_commands.add_parser("up", help="Start the desired Lima nodes and check connectivity")
     lab_up.add_argument("--gateway", default="192.168.108.1/24")
     lab_up.add_argument("--timeout", type=int, default=1800, help="VM startup deadline in seconds, including image download")
+    lab_commands.add_parser("down", help="Stop only the VMs recorded for this project")
     args = parser.parse_args(argv)
     try:
         if args.command == "init":
@@ -112,6 +113,10 @@ def main(argv: list[str] | None = None) -> int:
             from vpnctl.lima import Lima
             network = load_network(args.network)
             store = StateStore(args.state_dir, network.project_id)
+            if args.lab_command == "down":
+                nodes = Lima(store).down()
+                print(f"Lab down: {len(nodes)} project VM records reconciled.")
+                return 0
             provider = Lima(store, gateway=args.gateway, timeout=args.timeout)
             nodes = provider.up(network)
             print(f"Verified SSH and lab connectivity for {len(nodes)} nodes.")

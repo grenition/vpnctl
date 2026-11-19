@@ -1,0 +1,28 @@
+---
+- name: Stop project services on retired nodes
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: List installed service units
+      ansible.builtin.service_facts:
+
+    - name: Check for installed geodata timer
+      ansible.builtin.stat:
+        path: /etc/systemd/system/vpnctl-geodata.timer
+      register: vpnctl_timer
+
+    - name: Stop scheduling geodata updates
+      ansible.builtin.systemd_service:
+        name: vpnctl-geodata.timer
+        enabled: false
+        state: stopped
+      when: vpnctl_timer.stat.exists
+
+    - name: Stop managed services
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: [vpnctl-geodata.service, vpnctl-xray.service, vpnctl-publication.service]
+      when: item in ansible_facts.services
