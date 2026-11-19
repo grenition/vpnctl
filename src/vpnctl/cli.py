@@ -21,6 +21,9 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("init", help="Explicitly initialize secret state for a new network")
     plan_parser = commands.add_parser("plan", help="Show changes without modifying state or nodes")
     plan_parser.add_argument("--json", action="store_true", help="Return a machine-readable plan")
+    check_parser = commands.add_parser('check', help='Inspect running nodes and probe their configured end-to-end paths')
+    check_parser.add_argument('--timeout', type=int, default=45, help='Per-node inspection deadline in seconds')
+    check_parser.add_argument('--json', action='store_true')
     apply_parser = commands.add_parser('apply', help='Prepare nodes and activate validated releases')
     apply_parser.add_argument('--admin-public-key', type=Path)
     apply_parser.add_argument('--admin-cidr', action='append', default=[])
@@ -112,6 +115,12 @@ def main(argv: list[str] | None = None) -> int:
             provider = Lima(store, gateway=args.gateway, timeout=args.timeout)
             nodes = provider.up(network)
             print(f"Verified SSH and lab connectivity for {len(nodes)} nodes.")
+        elif args.command == 'check':
+            from vpnctl.check import check, format_check
+            network = load_network(args.network)
+            report = check(network, StateStore(args.state_dir, network.project_id), timeout=args.timeout)
+            print(json.dumps(report, indent=2) if args.json else format_check(report))
+            return 0 if report['success'] else 1
         elif args.command == "plan":
             network = load_network(args.network)
             report = plan(network, StateStore(args.state_dir, network.project_id).read())
