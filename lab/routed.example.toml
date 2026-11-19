@@ -1,0 +1,63 @@
+schema_version = 1
+project_id = "vpnctl-lab"
+
+[[nodes]]
+id = "entry-1"
+role = "entry"
+provider = "lima"
+
+[[nodes]]
+id = "exit-1"
+role = "exit"
+provider = "lima"
+
+[[connections]]
+id = "client-entry"
+node = "entry-1"
+adapter = "xray"
+protocol = "vless"
+transport = "raw"
+security = "reality"
+kind = "client"
+port = 24443
+options = { target = "tls.example.net:443", server_name = "tls.example.net" }
+
+[[connections]]
+id = "entry-exit"
+node = "exit-1"
+adapter = "xray"
+protocol = "vless"
+transport = "raw"
+security = "reality"
+kind = "service"
+sources = ["entry-1"]
+port = 24443
+options = { target = "tls.example.net:443", server_name = "tls.example.net" }
+
+[policy]
+russian_ips = ["192.0.2.10/32"]
+foreign_ips = ["198.51.100.20/32"]
+
+[[checks]]
+node = "entry-1"
+route = "russian"
+url = "http://192.0.2.10/whoami"
+expect = { site = "ru" }
+
+[[checks]]
+node = "entry-1"
+route = "foreign"
+url = "http://198.51.100.20/whoami"
+expect = { site = "foreign" }
+
+[[checks]]
+node = "exit-1"
+route = "foreign"
+url = "http://198.51.100.20/whoami"
+expect = { site = "foreign" }
+
+[publication]
+node = "entry-1"
+base_url = "https://vpn.example.net:8443/subscriptions"
+tls_certificate = "/etc/vpnctl-tls/fullchain.pem"
+tls_key = "/etc/vpnctl-tls/privkey.pem"
