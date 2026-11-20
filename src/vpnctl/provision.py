@@ -44,11 +44,11 @@ def preflight(hosts, managed_nodes, network):
                 break
         else:
             if node_id in managed_nodes or not sys.stdin.isatty():
-                raise VpnctlError(f"{node_id}: SSH не принял проектный ключ для {', '.join(candidates)} на {address}.")
+                raise VpnctlError(f"{node_id}: SSH rejected the project key for {', '.join(candidates)} at {address}.")
             user = configured_user
             target = f'{user}@{address}'
             interactive = ['BatchMode=no' if arg == 'BatchMode=yes' else 'StrictHostKeyChecking=ask' if arg == 'StrictHostKeyChecking=yes' else arg for arg in options]
-            print(f'{node_id}: SSH запросит пароль {target} для установки публичного ключа.', file=sys.stderr, flush=True)
+            print(f'{node_id}: SSH will prompt for the password for {target} to install the public key.', file=sys.stderr, flush=True)
             subprocess.run(['ssh-copy-id', '-i', identity + '.pub', *interactive, target], check=True)
             subprocess.run([*ssh, target, 'true'], check=True)
         users[node_id] = user
@@ -57,7 +57,7 @@ def preflight(hosts, managed_nodes, network):
                                 stdout=subprocess.PIPE, text=True, check=True)
         lines = result.stdout.strip().splitlines()
         if len(lines) != 2 or lines[0] != 'ubuntu 24.04':
-            raise VpnctlError(f'{node_id}: vpnctl поддерживает Ubuntu 24.04.')
+            raise VpnctlError(f'{node_id}: vpnctl requires Ubuntu 24.04.')
         source = ip_address(lines[1].split()[0])
         sources.add(f'{source}/{source.max_prefixlen}')
         if node_id not in managed_nodes:
@@ -69,7 +69,7 @@ def preflight(hosts, managed_nodes, network):
             listeners = subprocess.check_output([*ssh, target, 'ss -H -lnt'], text=True)
             busy = {int(line.split()[3].rsplit(':', 1)[1]) for line in listeners.splitlines()} & ports
             if busy:
-                raise VpnctlError(f'{node_id}: порты {sorted(busy)} уже заняты. Проверь службы на VPS.')
+                raise VpnctlError(f'{node_id}: ports {sorted(busy)} are already in use. Check the services running on the server.')
     return users, sorted(sources)
 
 
