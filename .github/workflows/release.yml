@@ -23,9 +23,27 @@ jobs:
           python -m build
       - name: Check the packaged CLI
         working-directory: ${{ runner.temp }}
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           python -m pip install "$GITHUB_WORKSPACE"/dist/*.whl
-          vpnctl --version
+          python - <<'PY'
+          from importlib.metadata import version
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          package_version = version("vpnctl")
+          if os.environ["RELEASE_TAG"] != f"v{package_version}":
+              raise SystemExit("Release tag must match the installed wheel version (vX.Y.Z)")
+          if subprocess.check_output(["vpnctl", "--version"], text=True).strip() != f"vpnctl {package_version}":
+              raise SystemExit("CLI and wheel versions differ")
+          changelog = (Path(os.environ["GITHUB_WORKSPACE"]) / "CHANGELOG.md").read_text(encoding="utf-8")
+          heading = rf"^## \[{re.escape(package_version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$"
+          if len(re.findall(heading, changelog, re.MULTILINE)) != 1:
+              raise SystemExit("Expected one dated changelog entry for the release version")
+          PY
           vpnctl access url --help
           python -c "from vpnctl.network import two_hop, parse_network; from vpnctl.resources import PLAYBOOKS; assert (PLAYBOOKS / 'subscription-tls.yml').is_file(); parse_network(two_hop({'entry': {'address': '192.0.2.10'}, 'exit': {'address': '198.51.100.20'}}))"
       - name: Attach packages to this release

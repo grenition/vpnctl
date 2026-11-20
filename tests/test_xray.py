@@ -63,10 +63,16 @@ class XrayTests(unittest.TestCase):
             allowed, other = str(uuid.uuid4()), str(uuid.uuid4())
             state['access'] = {allowed: {'entries': ['entry-1']}, other: {'entries': ['another-entry']}}
             result = XrayAdapter().generate(network, network.connections[1], state)
-            listener = next(i for i in json.loads(result.artifacts[0].content)['inbounds'] if i['tag'] == 'subscription-ws')
+            config = json.loads(result.artifacts[0].content)
+            listener = next(i for i in config['inbounds'] if i['tag'] == 'subscription-ws')
             self.assertEqual((listener['listen'], listener['port']), ('127.0.0.1', 10443))
             self.assertEqual(listener['settings']['clients'], [{'id': allowed}])
             self.assertEqual(listener['streamSettings']['wsSettings']['path'], '/vpn-stream')
+            self.assertEqual([r for r in config['routing']['rules'] if r.get('outboundTag') == 'dns-handler'],
+                             [{'type': 'field', 'inboundTag': ['subscription-ws'], 'ip': ['1.1.1.1', '77.88.8.8'],
+                               'port': '53', 'network': 'tcp,udp', 'outboundTag': 'dns-handler'}])
+            exit_config = XrayAdapter().generate(network, network.connections[0], state)
+            self.assertNotIn(b'dns-handler', exit_config.artifacts[0].content)
 
     def test_overlapping_listeners_rejected_before_secret_changes(self):
         network = xray_network()

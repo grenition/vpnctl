@@ -184,7 +184,14 @@ class XrayAdapter:
         addresses = tuple(secrets.get("resources", {}).get(node.id, {}).get("addresses", {}).values())
         foreign_tag = group.target
         dns = compile_dns(network, node.role, foreign_tag=foreign_tag, inbound_tags=tuple(inbound["tag"] for inbound in inbounds))
-        policy = compile_policy(network, node.role, foreign_tag=foreign_tag, own_addresses=node.addresses + addresses, service_rules=(*group.rules, *dns.rules))
+        service_rules = [*group.rules, *dns.rules]
+        if hosting and hosting.node == node.id and hosting.websocket_port:
+            resolvers = sorted({group[0].bootstrap[0] for group in (network.dns.foreign, network.dns.russian) if group})
+            if resolvers:
+                service_rules.append({'type': 'field', 'inboundTag': ['subscription-ws'], 'ip': resolvers,
+                                      'port': '53', 'network': 'tcp,udp', 'outboundTag': 'dns-handler'})
+                outbounds.append({'tag': 'dns-handler', 'protocol': 'dns', 'settings': dns.handler})
+        policy = compile_policy(network, node.role, foreign_tag=foreign_tag, own_addresses=node.addresses + addresses, service_rules=tuple(service_rules))
         outbounds.append(direct_outbound(policy.routing))
         outbounds.extend((*dns.outbounds, *policy.outbounds))
         config = {"log": {"loglevel": "none"}, "inbounds": inbounds, "outbounds": outbounds,

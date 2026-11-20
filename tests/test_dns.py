@@ -19,6 +19,7 @@ class DNSTests(unittest.TestCase):
             outbound = next(item for item in dns.outbounds if item['tag'] == rule['outboundTag'])
             self.assertEqual(outbound['streamSettings']['sockopt']['dialerProxy'], 'spb')
         self.assertEqual(dns.handler['rules'][0], {'action': 'hijack', 'qType': '1', 'domain': ['regexp:.+']})
+        self.assertEqual(dns.handler['rules'][1], {'action': 'return', 'qType': '28', 'domain': ['regexp:.+'], 'rCode': 0})
 
     def test_literal_doh_addresses_match_ip_and_preserve_bootstrap(self):
         for host, address in [('192.0.2.53', '192.0.2.53'), ('[2001:db8::53]', '2001:db8::53')]:

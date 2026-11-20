@@ -53,8 +53,11 @@ def compile_dns(network: Network, role: str, *, foreign_tag: str | None, inbound
                                   'network': 'tcp', 'outboundTag': foreign_route})
     handler_rules = []
     if default_foreign or groups[0] or groups[1]:
+        domains = ['regexp:.+'] if default_foreign else groups[0] + groups[1]
         handler_rules.append({'action': 'hijack', 'qType': '1' if network.policy.ipv6 == 'block' else '1,28',
-                              'domain': ['regexp:.+'] if default_foreign else groups[0] + groups[1]})
+                              'domain': domains})
+        if network.policy.ipv6 == 'block':
+            handler_rules.append({'action': 'return', 'qType': '28', 'domain': domains, 'rCode': 0})
     handler_rules.append({'action': 'return', 'rCode': 5})
     return CompiledDNS({'servers': servers, 'disableFallback': not default_foreign, 'disableFallbackIfMatch': True,
                         'useSystemHosts': False, 'serveStale': False, 'queryStrategy': 'UseIPv4' if network.policy.ipv6 == 'block' else 'UseIP'},
