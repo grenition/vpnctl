@@ -7,6 +7,19 @@ from test_network import topology
 
 
 class DNSTests(unittest.TestCase):
+    def test_foreign_default_resolves_unlisted_names_only_through_foreign_resolvers(self):
+        network = replace(parse_network(topology()), policy=Policy(russian_domains=('ru.test',), default_route='foreign'))
+        dns = compile_dns(network, 'client', foreign_tag='spb')
+        self.assertFalse(dns.config['disableFallback'])
+        self.assertTrue(dns.config['disableFallbackIfMatch'])
+        fallback = [server for server in dns.config['servers'] if not server['skipFallback']]
+        self.assertTrue(fallback)
+        for server in fallback:
+            rule = next(rule for rule in dns.rules if rule.get('inboundTag') == [server['tag']])
+            outbound = next(item for item in dns.outbounds if item['tag'] == rule['outboundTag'])
+            self.assertEqual(outbound['streamSettings']['sockopt']['dialerProxy'], 'spb')
+        self.assertEqual(dns.handler['rules'][0], {'action': 'hijack', 'qType': '1', 'domain': ['regexp:.+']})
+
     def test_literal_doh_addresses_match_ip_and_preserve_bootstrap(self):
         for host, address in [('192.0.2.53', '192.0.2.53'), ('[2001:db8::53]', '2001:db8::53')]:
             resolver = Resolver(f'https://{host}:8443/dns-query', ('198.51.100.53',), 3000)

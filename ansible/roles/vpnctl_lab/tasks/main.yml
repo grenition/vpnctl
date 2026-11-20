@@ -36,7 +36,7 @@
 
 - name: Install controlled lab service
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../lab/services.py"
+    src: "{{ (vpnctl_module_source + '/assets/lab_services.py') if vpnctl_module_source is defined else (playbook_dir + '/../lab/services.py') }}"
     dest: /etc/vpnctl-lab/services.py
     owner: root
     group: vpnlab

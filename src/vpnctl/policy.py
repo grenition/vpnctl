@@ -65,6 +65,9 @@ def compile_policy(network: Network, role: str, *, foreign_tag: str | None, own_
         raise CompatibilityError("Unsupported routing role")
     russian, foreign = domain_groups(network)
     russian_ips, foreign_ips = ip_groups(network)
+    if network.policy.default_route == "foreign":
+        foreign = ["regexp:.+"]
+        foreign_ips = ["0.0.0.0/0"] if network.policy.ipv6 == "block" else ["0.0.0.0/0", "::/0"]
     local_route = "block" if role == "exit" else "direct"
     foreign_route = "direct" if role == "exit" else foreign_tag or "block"
     rules = list(service_rules)

@@ -37,6 +37,21 @@ class ProfileTests(unittest.TestCase):
                 record_result(self.store, node.id, desired, observed_release=desired, path_verified=True)
             record_activation(self.store, self.network, desired)
 
+    def test_subscription_url_requires_publication_and_selects_the_requested_link(self):
+        from vpnctl.publication import DeploymentError, subscription_url
+        state = self.store.read()
+        with self.assertRaises(DeploymentError):
+            subscription_url(state)
+        base = 'https://entry.example/subscriptions'
+        state['publication'] = {'base_url': base, 'profiles': {self.credential: 'release'}}
+        self.assertEqual(subscription_url(state), f'{base}/{self.credential}.json')
+        state['access']['later'] = {'created_at': '9999'}
+        with self.assertRaises(StateError):
+            subscription_url(state)
+        with self.assertRaises(DeploymentError):
+            subscription_url(state, 2)
+        self.assertEqual(subscription_url(state, 1), f'{base}/{self.credential}.json')
+
     def full_export(self):
         if os.environ.get('VPNCTL_XRAY'):
             return export(self.network, self.store, engine=Path(os.environ['VPNCTL_XRAY']))
@@ -56,6 +71,9 @@ class ProfileTests(unittest.TestCase):
         self.assertIn('dns', config)
         self.assertIn('routing', config)
         paths = [item for item in config['outbounds'] if item['protocol'] == 'vless']
+        self.assertEqual(config['outbounds'][0]['protocol'], 'vless')
+        self.assertEqual(paths[0]['streamSettings']['realitySettings']['fingerprint'], 'safari')
+        self.assertEqual(config['remarks'], self.network.project_id)
         self.assertEqual(paths[0]['settings']['vnext'][0]['users'][0]['id'], self.credential)
         for path in directory.iterdir():
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)

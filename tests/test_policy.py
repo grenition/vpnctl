@@ -8,6 +8,41 @@ from test_network import topology
 
 
 class PolicyTests(unittest.TestCase):
+    def test_foreign_default_resolves_names_then_checks_internal_and_russian_ips(self):
+        data = topology()
+        data['policy'] = {'default_route': 'foreign', 'russian_domains': ['ru.test'], 'russian_ips': ['192.0.2.0/24']}
+        network = parse_network(data)
+        for role, target in [('client', 'spb'), ('entry', 'riga'), ('exit', 'direct')]:
+            with self.subTest(role=role):
+                rules = compile_policy(network, role, foreign_tag=target).routing['rules']
+                def route(field, value):
+                    return next((i, r['outboundTag']) for i, r in enumerate(rules) if value in r.get(field, ()))
+                internal, block = route('ip', '127.0.0.0/8')
+                russian, local = route('ip', '192.0.2.0/24')
+                known, russian_name = route('domain', 'domain:ru.test')
+                any_name, domain_route = route('domain', 'regexp:.+')
+                public, ip_route = route('ip', '0.0.0.0/0')
+                self.assertLess(internal, russian)
+                self.assertLess(russian, public)
+                self.assertLess(known, any_name)
+                self.assertEqual(block, 'block')
+                self.assertEqual(local, 'block' if role == 'exit' else 'direct')
+                self.assertEqual(russian_name, 'block' if role == 'exit' else 'resolve-russian')
+                self.assertEqual(domain_route, 'block' if role == 'exit' else 'resolve-foreign')
+                self.assertEqual(ip_route, target)
+                if role != 'exit':
+                    resolved, tag = route('inboundTag', 'resolved-foreign')
+                    self.assertLess(russian, resolved)
+                    self.assertEqual(tag, target)
+        missing = compile_policy(network, 'entry', foreign_tag=None)
+        self.assertTrue(all(rule['outboundTag'] == 'block' for rule in missing.routing['rules']
+                            if rule.get('ip') == ['0.0.0.0/0'] or rule.get('inboundTag') == ['resolved-foreign']))
+        self.assertNotIn('default_route', Policy().canonical())
+        self.assertEqual(network.canonical()['policy']['default_route'], 'foreign')
+        data['policy']['default_route'] = 'direct'
+        with self.assertRaisesRegex(ConfigError, 'default_route'):
+            parse_network(data)
+
     def test_domain_conflicts_include_case_suffixes_and_exact_names(self):
         network = parse_network(topology())
         for local, remote in (("Example.test", "example.test."), ("example.test", "full:sub.example.test"), ("full:sub.example.test", "example.test")):

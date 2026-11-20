@@ -9,7 +9,7 @@ from threading import Thread
 import unittest
 from unittest.mock import Mock
 
-from vpnctl.bundles import prepare_bundle
+from vpnctl.bundles import SourceUnavailable, prepare_bundle, prepare_controller_bundle
 from vpnctl.geodat import MESSAGES, conflicting_domains
 from vpnctl.geodata import GeodataError, parse_sources
 from vpnctl.network import Policy, TestDestination
@@ -37,6 +37,24 @@ class BundleTests(unittest.TestCase):
         self.network = replace(xray_network(), geodata=self.sources,
                                policy=Policy(test_destinations=(TestDestination('192.168.100.5', 18080, 'foreign'),)))
         self.events = []
+
+    def test_controller_rechecks_cached_bundle_for_same_policy_during_outage(self):
+        unavailable = Mock(side_effect=SourceUnavailable('rate limit'))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            first = prepare_controller_bundle(self.network, root, lambda path: None,
+                                              metadata=self.metadata, download=self.download)
+            validate = Mock()
+            with self.assertWarns(UserWarning):
+                cached = prepare_controller_bundle(self.network, root, validate, metadata=unavailable)
+            self.assertEqual(first, cached)
+            validate.assert_called_once_with(first.path)
+            changed = replace(self.network, policy=replace(self.network.policy, default_route='foreign'))
+            with self.assertRaises(SourceUnavailable):
+                prepare_controller_bundle(changed, root, validate, metadata=unavailable)
+            (first.path / 'geosite.dat').write_bytes(b'corrupt')
+            with self.assertRaisesRegex(GeodataError, 'checksum'):
+                prepare_controller_bundle(self.network, root, validate, metadata=unavailable)
 
     def metadata(self, url):
         kind = url.rsplit('/', 1)[-1].split('.')[0]

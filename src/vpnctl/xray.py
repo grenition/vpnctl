@@ -19,7 +19,7 @@ from vpnctl.state import StateError, StateStore
 
 
 ENGINE_VERSION = "26.11.9"
-RESERVED_TAGS = {'direct', 'block', 'foreign-group', 'balance-foreign', 'available-foreign'}
+RESERVED_TAGS = {'subscription-ws', 'direct', 'block', 'foreign-group', 'balance-foreign', 'available-foreign'}
 
 
 def encoded(value: bytes) -> str:
@@ -91,6 +91,11 @@ def material(state: dict, connection: Connection) -> dict:
         raise StateError(f"Connection {connection.id}: saved secrets are missing or invalid") from None
 
 
+def outbound_flow(network: Network) -> str:
+    # Vision requires an explicit opt-in to forward UDP port 443 on each outbound hop.
+    return 'xtls-rprx-vision-udp443' if network.policy.default_route == 'foreign' else 'xtls-rprx-vision'
+
+
 def direct_outbound(routing: dict) -> dict:
     exceptions = [
         {"action": "allow", "ip": rule["ip"], "port": rule["port"], "network": rule.get("network", "tcp,udp")}
@@ -104,7 +109,7 @@ class XrayAdapter:
     capabilities = Capabilities(
         roles=frozenset({"entry", "exit", "client"}),
         combinations=frozenset({("vless", "raw", "reality"), ("vless", "tcp", "reality")}),
-        routes=frozenset({"default-deny", "split", "verified-ip", "ipv6-block"}), dns=frozenset({"split-doh", "bootstrap", "ttl", "tun"}),
+        routes=frozenset({"default-deny", "default-foreign", "split", "verified-ip", "ipv6-block"}), dns=frozenset({"split-doh", "bootstrap", "ttl", "tun"}),
         exports=frozenset({"xray-json", "vless-uri"}), platforms=frozenset({"linux"}),
         failover_roles=frozenset({'entry', 'client'}),
     )
@@ -135,7 +140,7 @@ class XrayAdapter:
         return {
             "tag": connection.id, "protocol": "vless",
             "settings": {"vnext": [{"address": endpoint(network, connection, state, client=client), "port": connection.port,
-                                      "users": [{"id": credential, "encryption": "none", "flow": "xtls-rprx-vision"}]}]},
+                                      "users": [{"id": credential, "encryption": "none", "flow": outbound_flow(network)}]}]},
             "streamSettings": {"network": "raw", "security": "reality", "realitySettings": {
                 "fingerprint": "chrome", "serverName": name, "password": saved["public_key"], "shortId": saved["short_id"],
             }},
@@ -165,6 +170,13 @@ class XrayAdapter:
                     "target": target, "serverNames": [server_name], "privateKey": saved["private_key"], "shortIds": [saved["short_id"]],
                 }},
             })
+        hosting = network.publication
+        if hosting and hosting.node == node.id and hosting.websocket_port:
+            users = [{'id': key} for key, access in sorted(secrets['access'].items())
+                     if access.get('entries', 'all') == 'all' or node.id in access['entries']]
+            inbounds.append({'tag': 'subscription-ws', 'listen': '127.0.0.1', 'port': hosting.websocket_port,
+                             'protocol': 'vless', 'settings': {'clients': users, 'decryption': 'none'},
+                             'streamSettings': {'network': 'ws', 'wsSettings': {'path': '/vpn-stream'}}})
         exits = sorted((link for link in network.connections if link.adapter == self.name and link.kind == "service" and node.id in link.sources), key=lambda item: item.id)
         group = path_group(tuple(self.outbound(network, link, secrets, material(secrets, link)["uuid"], client=False) for link in exits), network.failover)
         outbounds = [{"tag": "block", "protocol": "blackhole"}]

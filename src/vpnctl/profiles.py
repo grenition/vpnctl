@@ -1,6 +1,6 @@
 import base64
-from dataclasses import asdict
 import hashlib
+from ipaddress import collapse_addresses, ip_network
 import json
 import os
 from pathlib import Path
@@ -12,10 +12,14 @@ from urllib.parse import quote, urlencode
 from vpnctl.builtin_adapters import registry
 from vpnctl.bundles import digest, verify_bundle
 from vpnctl.geodata import providers, resource_url
+from vpnctl.geodat import catalog
 from vpnctl.node_runtime import ActivationError, verify_files
 from vpnctl.revisions import revision
 from vpnctl.state import StateError, atomic_json, private_directory, read_private_json, sync_directory
-from vpnctl.xray import endpoint, material, reality_options
+from vpnctl.xray import endpoint, material, outbound_flow, reality_options
+
+
+HAPP_FINGERPRINT = 'safari'
 
 
 def access_list(state):
@@ -56,7 +60,7 @@ def profile_geodata(network, store, state, entries):
     manifest = read_private_json(path / 'manifest.json')
     if manifest.get('bundle_id') != bundle_id or digest({key: value for key, value in manifest.items() if key != 'bundle_id'}) != bundle_id:
         raise StateError('Saved geodata identity does not match its manifest')
-    if manifest.get('policy_revision') != digest(asdict(network.policy)):
+    if manifest.get('policy_revision') != digest(network.policy.canonical()):
         raise StateError('Saved geodata belongs to a different policy')
     for kind in ('geosite', 'geoip'):
         source = getattr(network.geodata, kind)
@@ -65,6 +69,48 @@ def profile_geodata(network, store, state, entries):
             raise StateError('Saved geodata does not match the configured source mapping')
     verify_bundle(path, manifest)
     return path, manifest
+
+
+def portable_client(config, bundle_path, name):
+    # Happ chooses the displayed endpoint from the first outbound and assigns its own TUN inbound tag.
+    config['remarks'] = name
+    outbounds = config['outbounds']
+    outbounds.sort(key=lambda item: item['protocol'] != 'vless')
+    for outbound in outbounds:
+        if outbound['protocol'] == 'vless':
+            outbound['streamSettings']['realitySettings']['fingerprint'] = HAPP_FINGERPRINT
+    for rule in config['routing']['rules']:
+        if rule.get('outboundTag') == 'dns-handler':
+            rule.pop('inboundTag', None)
+    if not bundle_path:
+        return config
+    # Happ can start with an empty or filtered local geodata catalog after import.
+    for kind, fields in (
+        ('geosite', [(rule, 'domain') for rule in config['routing']['rules']]
+         + [(server, 'domains') for server in config['dns']['servers'] if isinstance(server, dict)]
+         + [(rule, 'domain') for outbound in outbounds if outbound['protocol'] == 'dns'
+            for rule in outbound['settings'].get('rules', [])]),
+        ('geoip', [(rule, 'ip') for rule in config['routing']['rules']]),
+    ):
+        prefix = f'ext:{kind}.dat:'
+        names = {value[len(prefix):] for obj, key in fields for value in obj.get(key, []) if value.startswith(prefix)}
+        if not names:
+            continue
+        entries = catalog(kind, (bundle_path / (kind + '.dat')).read_bytes())
+        expanded = {}
+        for category in names:
+            entry = entries[category]
+            if kind == 'geosite':
+                values = [('keyword:', 'regexp:', 'domain:', 'full:')[d.type] + d.value for d in entry.domain]
+            else:
+                nets = [ip_network((bytes(c.ip), c.prefix)) for c in entry.cidr]
+                values = [str(net) for version in (4, 6)
+                          for net in collapse_addresses(n for n in nets if n.version == version)]
+            expanded[prefix + category] = values
+        for obj, key in fields:
+            if key in obj:
+                obj[key] = list(dict.fromkeys(item for v in obj[key] for item in expanded.get(v, [v])))
+    return config
 
 
 def happ_headers(network, bundle, updated):
@@ -89,8 +135,8 @@ def vless_uri(network, connection, state, credential):
     host = endpoint(network, connection, state, client=True)
     if ':' in host:
         host = '[' + host + ']'
-    parameters = {'encryption': 'none', 'security': 'reality', 'type': 'tcp', 'flow': 'xtls-rprx-vision',
-                  'sni': name, 'fp': 'chrome', 'pbk': saved['public_key'], 'sid': saved['short_id']}
+    parameters = {'encryption': 'none', 'security': 'reality', 'type': 'tcp', 'flow': outbound_flow(network),
+                  'sni': name, 'fp': HAPP_FINGERPRINT, 'pbk': saved['public_key'], 'sid': saved['short_id']}
     return f'vless://{credential}@{host}:{connection.port}?{urlencode(parameters)}#{quote(connection.id, safe="")}'
 
 
@@ -121,14 +167,15 @@ def export(network, store, *, access_index=None, output=None, format='xray-json'
             contents['access.txt'] = (vless_uri(network, connection, state, credential) + '\n').encode()
         else:
             config = adapter.client_config(network, None, state, credential, socks_port=socks_port)
-            contents['config.json'] = (json.dumps(config, sort_keys=True, indent=2) + '\n').encode()
-            headers = happ_headers(network, bundle, 0)
+            portable_client(config, bundle_path, network.project_id)
+            contents['config.json'] = (json.dumps(config, sort_keys=True, separators=(',', ':')) + '\n').encode()
+            headers = happ_headers(network, None, 0)
         fingerprint = digest({'files': {name: hashlib.sha256(value).hexdigest() for name, value in contents.items()}, 'headers': headers,
                               'bundle_id': bundle['bundle_id'] if bundle else None})
         previous = state['access'][credential].get('export', {})
         updated = previous['last_updated'] if previous.get('fingerprint') == fingerprint else max(int(time.time()), previous.get('last_updated', 0) + 1)
         if format == 'xray-json':
-            contents['headers.json'] = (json.dumps(happ_headers(network, bundle, updated), sort_keys=True, indent=2) + '\n').encode()
+            contents['headers.json'] = (json.dumps(happ_headers(network, None, updated), sort_keys=True, indent=2) + '\n').encode()
         manifest = {'schema_version': 1, 'format': format, 'config_revision': revision(network, state), 'last_updated': updated,
                     'entries': sorted(entries),
                     'full_policy': format == 'xray-json', 'http_metadata_required': format == 'xray-json', 'happ_verified': False,

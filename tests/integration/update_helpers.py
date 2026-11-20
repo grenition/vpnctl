@@ -1,4 +1,4 @@
-from dataclasses import asdict, replace
+from dataclasses import replace
 import base64
 import hashlib
 import json
@@ -74,7 +74,7 @@ link=root/'.next';link.unlink(missing_ok=True);link.symlink_to(version);os.repla
         outbound['settings']['vnext'][0]['address'] = '127.0.0.1'
         check = {'inbounds': [{'listen': '127.0.0.1', 'port': 10829, 'protocol': 'socks'}], 'outbounds': [outbound]}
         release = save_release(self.lab.store.directory / 'test-releases', server, check, engine_version=ENGINE_VERSION,
-                               config_revision=digest(network.canonical()), policy_revision=digest(asdict(network.policy)),
+                               config_revision=digest(network.canonical()), policy_revision=digest(network.policy.canonical()),
                                health=[{'url': f'http://{self.address}:18080/whoami', 'expect': {'node': self.node}}],
                                geodata_required=True, updates=network.canonical())
         def download(url, stream, limit):

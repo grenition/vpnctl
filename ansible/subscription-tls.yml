@@ -1,0 +1,61 @@
+---
+- name: Provision the subscription certificate
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Install certificate and web server packages without starting a default site
+      ansible.builtin.apt:
+        name: [certbot, nginx]
+        state: present
+        policy_rc_d: 101
+
+    - name: Check for a separately managed nginx instance
+      ansible.builtin.command: systemctl is-active nginx.service
+      register: default_nginx
+      changed_when: false
+      failed_when: default_nginx.stdout not in ['inactive', 'failed']
+
+    - name: Keep port 80 available for certificate renewal after reboot
+      ansible.builtin.systemd_service:
+        name: nginx.service
+        enabled: false
+
+    - name: Allow certificate validation
+      ansible.builtin.command:
+        argv: [ufw, allow, 80/tcp, comment, vpnctl-acme]
+      register: acme_rule
+      changed_when: "'Skipping' not in acme_rule.stdout"
+
+    - name: Obtain or renew the subscription certificate
+      ansible.builtin.command:
+        argv:
+          - certbot
+          - certonly
+          - --standalone
+          - --non-interactive
+          - --agree-tos
+          - --register-unsafely-without-email
+          - --keep-until-expiring
+          - --cert-name
+          - "{{ subscription_host }}"
+          - -d
+          - "{{ subscription_host }}"
+      register: certbot_result
+      changed_when: "'not yet due' not in certbot_result.stdout"
+
+    - name: Reload the running subscription server after certificate renewal
+      ansible.builtin.copy:
+        dest: /etc/letsencrypt/renewal-hooks/deploy/50-vpnctl-publication
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          if systemctl is-active --quiet vpnctl-publication.service; then
+            systemctl reload vpnctl-publication.service
+          fi
+
+    - name: Enable automatic renewal
+      ansible.builtin.systemd_service:
+        name: certbot.timer
+        enabled: true
+        state: started

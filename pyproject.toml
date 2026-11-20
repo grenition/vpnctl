@@ -5,7 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "vpnctl"
 version = "0.1.0"
-description = "File-based administration of a self-managed VPN network"
+description = "Set up and manage a two-server VPN with one configuration file"
+readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "ansible-core==2.19.3",
@@ -22,7 +23,7 @@ vpnctl = "vpnctl.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-vpnctl = ["assets/*.yaml"]
+vpnctl = ["assets/*.yaml", "assets/*.toml", "assets/lab_services.py", "playbooks/*.yml", "playbooks/tasks/*.yml", "playbooks/roles/*/*/*"]
 
 [dependency-groups]
 dev = [

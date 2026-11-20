@@ -17,6 +17,12 @@ class SSH:
     port: int = 22
     identity_file: str | None = None
     known_hosts_file: str | None = None
+    via: str | None = None
+
+    def local_paths(self):
+        return replace(self,
+                       identity_file=str(Path(self.identity_file).expanduser()) if self.identity_file else None,
+                       known_hosts_file=str(Path(self.known_hosts_file).expanduser()) if self.known_hosts_file else None)
 
 
 @dataclass(frozen=True)
@@ -60,6 +66,13 @@ class Policy:
     ipv6: str = "block"
     direct_foreign_clients: bool = False
     test_destinations: tuple[TestDestination, ...] = ()
+    default_route: str = "block"
+
+    def canonical(self) -> dict:
+        values = asdict(self)
+        if self.default_route == "block":
+            del values["default_route"]  # Preserve existing release and geodata identities.
+        return values
 
 
 @dataclass(frozen=True)
@@ -82,6 +95,13 @@ class Check:
     route: str
     url: str
     expect: dict
+    response_format: str = "json"
+
+    def probe(self):
+        result = {"url": self.url, "expect": self.expect}
+        if self.response_format != "json":
+            result["response_format"] = self.response_format
+        return result
 
 
 @dataclass(frozen=True)
@@ -98,6 +118,7 @@ class Publication:
     base_url: str
     tls_certificate: str | None = None
     tls_key: str | None = None
+    websocket_port: int | None = None
 
 
 @dataclass(frozen=True)
@@ -130,6 +151,13 @@ class Network:
 
     def canonical(self) -> dict:
         result = asdict(self)
+        for node in result["nodes"]:
+            if node["ssh"] and node["ssh"].get("via") is None:
+                node["ssh"].pop("via", None)
+        if result.get('publication') and result['publication'].get('websocket_port') is None:
+            result['publication'].pop('websocket_port', None)
+        result["policy"] = self.policy.canonical()
+        result["checks"] = tuple({"node": item.node, "route": item.route, **item.probe()} for item in self.checks)
         result["nodes"] = sorted(result["nodes"], key=lambda item: item["id"])
         result["connections"] = sorted(result["connections"], key=lambda item: item["id"])
         return result
@@ -172,8 +200,9 @@ def parse_network(data: dict) -> Network:
                 raise ConfigError(f"{location}.addresses: expected bootstrap IP addresses") from None
         ssh = None
         if "ssh" in item:
-            raw = table(item["ssh"], f"{location}.ssh", {"host", "user", "port", "identity_file", "known_hosts_file"})
+            raw = table(item["ssh"], f"{location}.ssh", {"host", "user", "port", "identity_file", "known_hosts_file", "via"})
             ssh = SSH(
+                via=identifier(raw["via"], f"{location}.ssh.via") if "via" in raw else None,
                 host=text(raw.get("host"), f"{location}.ssh.host"),
                 user=identifier(raw.get("user"), f"{location}.ssh.user"),
                 port=port(raw.get("port", 22), f"{location}.ssh.port"),
@@ -183,7 +212,13 @@ def parse_network(data: dict) -> Network:
         if provider == "ssh" and ssh is None:
             raise ConfigError(f"{location}.ssh: required for SSH nodes")
         nodes.append(Node(item["id"], item["role"], addresses, ssh, provider, desired))
-    node_ids = {node.id for node in nodes}
+    by_id = {node.id: node for node in nodes}
+    for node in nodes:
+        if node.ssh and node.ssh.via:
+            jump = by_id.get(node.ssh.via)
+            if node.provider != "ssh" or not jump or jump.provider != "ssh" or jump.ssh.via or jump.desired_state != "active":
+                raise ConfigError(f"Node {node.id}: ssh.via requires a directly reachable active SSH node")
+    node_ids = set(by_id)
     connections = []
     for item in records(data.get("connections", []), "connections"):
         location = f"connections.{item['id']}"
@@ -216,6 +251,10 @@ def parse_network(data: dict) -> Network:
         ))
     raw = table(data.get("policy", {}), "policy", set(Policy.__dataclass_fields__))
     values = {}
+    default_route = raw.get("default_route", "block")
+    if default_route not in ("block", "foreign"):
+        raise ConfigError("policy.default_route: expected block or foreign")
+    values["default_route"] = default_route
     for key in ("russian_domains", "foreign_domains", "russian_ips", "foreign_ips"):
         values[key] = strings(raw.get(key, []), f"policy.{key}")
         if key.endswith("_ips"):
@@ -286,7 +325,7 @@ def parse_network(data: dict) -> Network:
     if not isinstance(raw_checks, list):
         raise ConfigError('Network checks require an array')
     for item in raw_checks:
-        table(item, 'check', {'node', 'route', 'url', 'expect'})
+        table(item, 'check', {'node', 'route', 'url', 'expect', 'response_format'})
         if item.get('node') not in node_ids or item.get('route') not in ('russian', 'foreign'):
             raise ConfigError('Check requires an existing node and a russian or foreign route')
         url = text(item.get('url'), 'check URL')
@@ -299,7 +338,10 @@ def parse_network(data: dict) -> Network:
         expected = item.get('expect')
         if not valid or not isinstance(expected, dict) or not expected or any(not isinstance(key, str) or not isinstance(value, (str, int, bool)) for key, value in expected.items()):
             raise ConfigError('Check requires an HTTP URL without credentials and expected JSON fields')
-        checks.append(Check(item['node'], item['route'], url, expected))
+        response_format = item.get('response_format', 'json')
+        if response_format not in ('json', 'cloudflare-trace'):
+            raise ConfigError('Unsupported check response format')
+        checks.append(Check(item['node'], item['route'], url, expected, response_format))
     failover = None
     if 'failover' in data:
         item = table(data['failover'], 'failover', set(Failover.__dataclass_fields__))
@@ -345,15 +387,49 @@ def parse_network(data: dict) -> Network:
             raise ConfigError('HTTPS publication requires absolute paths to the installed TLS certificate and key')
         if any(link.node == node.id and link.port == listener_port for link in connections):
             raise ConfigError('Publication port conflicts with a VPN listener')
-        publication = Publication(node.id, url, **paths)
+        ws = item.get('websocket_port')
+        if ws is not None:
+            port(ws, 'publication.websocket_port')
+            if parts.scheme != 'https' or node.role != 'entry' or ws in {listener_port, 22, 80} or any(link.node == node.id and link.port == ws for link in connections):
+                raise ConfigError('WebSocket ingress requires a separate loopback port on an HTTPS entry')
+        publication = Publication(node.id, url, **paths, websocket_port=ws)
     return Network(1, project_id, tuple(nodes), tuple(connections), Policy(**values, ipv6=ipv6, direct_foreign_clients=direct, test_destinations=tuple(tests)), DNS(**groups),
                    parse_sources(data["geodata"], lab=bool(nodes) and all(node.provider == "lima" for node in nodes)) if "geodata" in data else None, tuple(checks), failover, publication)
+
+
+def two_hop(data):
+    table(data, 'network', {'entry', 'exit', 'ssh', 'project_id'})
+    values = {}
+    for role in ('entry', 'exit'):
+        node = table(data.get(role), role, {'id', 'address'})
+        values[role + '_id'] = identifier(node.get('id', role), role + '.id')
+        try:
+            address = ip_address(text(node.get('address'), role + '.address'))
+            if address.version != 4:
+                raise ValueError()
+        except ValueError:
+            raise ConfigError(f'{role}.address: expected an IPv4 address') from None
+        values[role + '_ip'] = str(address)
+    if values['entry_ip'] == values['exit_ip']:
+        raise ConfigError('entry and exit require two different IPv4 addresses')
+    values['entry_dns'] = values['entry_ip'].replace('.', '-')
+    template = (Path(__file__).parent / 'assets' / 'two-hop.toml').read_text()
+    for key, value in values.items():
+        template = template.replace('{' + key + '}', value)
+    network = tomllib.loads(template)
+    if 'project_id' in data:
+        network['project_id'] = data['project_id']
+    ssh = table(data.get('ssh', {}), 'ssh', {'user', 'identity_file', 'known_hosts_file', 'port'})
+    for node in network['nodes']:
+        node['ssh'].update(ssh)
+    return network
 
 
 def load_network(path: Path) -> Network:
     try:
         with path.open("rb") as stream:
-            return parse_network(tomllib.load(stream))
+            data = tomllib.load(stream)
+            return parse_network(two_hop(data) if 'entry' in data or 'exit' in data else data)
     except tomllib.TOMLDecodeError:
         raise ConfigError("network.toml: invalid TOML") from None
     except OSError:

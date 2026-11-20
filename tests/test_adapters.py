@@ -17,7 +17,7 @@ class TestAdapter:
         combinations=frozenset({("test-protocol", "test-transport", "test-security")}),
         routes=frozenset({"split", "default-deny", "verified-ip", "ipv6-block"}),
         dns=frozenset({"split-doh", "bootstrap", "ttl", "tun"}),
-        exports=frozenset({"happ-json"}), platforms=frozenset({"linux"}), failover=True,
+        exports=frozenset({"xray-json"}), platforms=frozenset({"linux"}), failover=True,
     )
 
     def generate(self, network, connection, secrets):

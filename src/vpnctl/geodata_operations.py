@@ -1,3 +1,4 @@
+from vpnctl.resources import PLAYBOOKS
 from pathlib import Path
 
 from vpnctl.ansible import DeploymentError, inventory, run_playbook
@@ -19,7 +20,7 @@ def resume(network, store, *, nodes=None, runner=run_playbook):
             parameters = {node.id: SSH(**state['resources'][node.id]['ssh']) for node in network.nodes if node.provider == 'lima'}
         except (KeyError, TypeError):
             raise StateError('Resume requires saved SSH connectivity') from None
-        generated = inventory(network, parameters)
+        generated = inventory(network, parameters, users={key: item.get('admin_user') for key, item in state['nodes'].items()})
         hosts = generated['all']['hosts']
         generated['all']['hosts'] = {node: hosts[node] | {
             'ansible_user': state['nodes'][node].get('admin_user', hosts[node]['ansible_user']),
@@ -28,7 +29,7 @@ def resume(network, store, *, nodes=None, runner=run_playbook):
         generated['all'].pop('children', None)
         report = {'success': True, 'nodes': {}}
         try:
-            result = runner(Path(__file__).resolve().parents[2] / 'ansible/geodata-resume.yml', generated, {}, store.directory)
+            result = runner(PLAYBOOKS / 'geodata-resume.yml', generated, {}, store.directory)
         except DeploymentError:
             result = None
         for node in sorted(selected):

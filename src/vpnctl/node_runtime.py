@@ -81,6 +81,21 @@ def verify_files(directory, hashes):
                 raise ActivationError('Release file checksum mismatch')
 
 
+def verify_probe(check, result):
+    try:
+        if check.get('response_format', 'json') == 'cloudflare-trace':
+            pairs = [line.split('=', 1) for line in result.decode().splitlines()]
+            body = dict(pairs)
+            if len(body) != len(pairs):
+                raise ValueError
+        else:
+            body = json.loads(result)
+        if not isinstance(body, dict) or any(body.get(key) != value for key, value in check['expect'].items()):
+            raise ValueError
+    except (ValueError, UnicodeError):
+        raise ActivationError('Health path returned an unexpected response') from None
+
+
 class Service:
     def __init__(self, engine, unit):
         self.engine = str(engine)
@@ -136,12 +151,7 @@ class Service:
                 for check in manifest['health']:
                     result = self.command(['curl', '--fail', '--silent', '--max-time', '15', '--noproxy', '',
                                            '--proxy', f'socks5h://127.0.0.1:{port}', check['url']], timeout=20)
-                    try:
-                        body = json.loads(result)
-                        if not isinstance(body, dict) or any(body.get(key) != value for key, value in check['expect'].items()):
-                            raise ValueError
-                    except (ValueError, UnicodeError):
-                        raise ActivationError('Health path returned an unexpected response') from None
+                    verify_probe(check, result)
             finally:
                 process.terminate()
                 process.wait(timeout=10)

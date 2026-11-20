@@ -74,7 +74,7 @@ class Registry:
             raise CompatibilityError(f"Adapter {name} is not registered")
         return self._adapters[name]
 
-    def validate(self, network: Network, *, export_format: str | None = 'happ-json') -> None:
+    def validate(self, network: Network, *, export_format: str | None = 'xray-json') -> None:
         nodes = {node.id: node for node in network.nodes}
         active_entries = sum(node.role == "entry" and node.desired_state == "active" for node in network.nodes)
         active_exits = sum(node.role == "exit" and node.desired_state == "active" for node in network.nodes)
@@ -92,7 +92,8 @@ class Registry:
                     raise CompatibilityError(f"Connection {connection.id}: direct foreign client access is disabled")
             required = Requirements(
                 roles=frozenset(roles),
-                routes=frozenset({"split", "default-deny", "verified-ip", f"ipv6-{network.policy.ipv6}"}),
+                routes=frozenset({"split", "default-foreign" if network.policy.default_route == "foreign" else "default-deny",
+                                 "verified-ip", f"ipv6-{network.policy.ipv6}"}),
                 dns=frozenset({"split-doh", "bootstrap", "ttl", "tun"}),
                 exports=frozenset({export_format}) if connection.kind == "client" and export_format else frozenset(),
                 platforms=frozenset({"linux"}),

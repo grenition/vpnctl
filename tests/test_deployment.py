@@ -167,7 +167,7 @@ class DeploymentTests(unittest.TestCase):
                                                      geodata_updated_at='2026-11-19T00:00:00+00:00')
                 shutil.copytree(active.path, Path(variables['vpnctl_release_observed_directory']) / active.manifest['bundle_id'])
             return result
-        with patch('vpnctl.xray.validate_config'), patch('vpnctl.deployment.prepare_bundle', return_value=requested):
+        with patch('vpnctl.xray.validate_config'), patch('vpnctl.deployment.prepare_controller_bundle', return_value=requested):
             first = apply(self.network, self.store, public_key=self.key, admin_cidrs=['192.0.2.0/24'], runner=runner)
             self.assertTrue(first['success'])
             snapshot_path = self.store.directory / 'deployments' / (first['config_revision'] + '.json')

@@ -1,5 +1,4 @@
 import argparse
-from dataclasses import asdict
 from datetime import datetime, timezone
 import grp
 import json
@@ -62,7 +61,7 @@ class Updater:
             if not manifest.get('geodata_updates'):
                 return self.record({'success': True, 'changed': False, 'skipped': 'updates-disabled', **pair})
             network = saved_network(read_json(release / 'update.json'))
-            if network.geodata is None or digest(asdict(network.policy)) != manifest['policy_revision']:
+            if network.geodata is None or digest(network.policy.canonical()) != manifest['policy_revision']:
                 raise ActivationError('Update policy does not match the active release')
             try:
                 resolved = resolve_assets(network, self.metadata)

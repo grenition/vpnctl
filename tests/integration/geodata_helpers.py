@@ -22,5 +22,5 @@ def cached_apply(network, lab):
         with assets[url].open('rb') as source:
             while chunk := source.read(1024 * 1024):
                 stream.write(chunk)
-    with patch('vpnctl.deployment.prepare_bundle', side_effect=lambda n, d, v: prepare_bundle(n, d, v, metadata=metadata.__getitem__, download=download)):
+    with patch('vpnctl.deployment.prepare_controller_bundle', side_effect=lambda n, d, v: prepare_bundle(n, d, v, metadata=metadata.__getitem__, download=download)):
         return apply(network, lab.store)

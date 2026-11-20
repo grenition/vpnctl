@@ -5,7 +5,7 @@ from vpnctl.network import Network
 from vpnctl.state import StateError, StateStore
 
 
-def issue(store: StateStore, network: Network, entries: list[str] | None = None) -> str:
+def issue(store: StateStore, network: Network, entries: list[str] | None = None, *, if_empty=False) -> str:
     if network.project_id != store.project_id:
         raise StateError("State belongs to a different project")
     allowed = {node.id for node in network.nodes if node.role == "entry" and node.desired_state == "active"}
@@ -13,6 +13,8 @@ def issue(store: StateStore, network: Network, entries: list[str] | None = None)
         raise StateError("Access scope must reference active entry nodes")
     with store.lock():
         state = store.read()
+        if if_empty and state['access']:
+            return next(iter(state['access']))
         credential = str(uuid.uuid4())
         while credential in state["access"]:
             credential = str(uuid.uuid4())

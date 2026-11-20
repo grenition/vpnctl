@@ -1,0 +1,83 @@
+schema_version = 1
+project_id = "{entry_id}-{exit_id}"
+
+[[nodes]]
+id = "{entry_id}"
+role = "entry"
+provider = "ssh"
+addresses = ["{entry_ip}"]
+
+[nodes.ssh]
+host = "{entry_ip}"
+user = "root"
+identity_file = "~/.ssh/vpn"
+known_hosts_file = "~/.ssh/vpn.known_hosts"
+
+[[nodes]]
+id = "{exit_id}"
+role = "exit"
+provider = "ssh"
+addresses = ["{exit_ip}"]
+
+[nodes.ssh]
+host = "{exit_ip}"
+via = "{entry_id}"
+user = "root"
+identity_file = "~/.ssh/vpn"
+known_hosts_file = "~/.ssh/vpn.known_hosts"
+
+[[connections]]
+id = "client-{entry_id}"
+node = "{entry_id}"
+kind = "client"
+adapter = "xray"
+protocol = "vless"
+transport = "raw"
+security = "reality"
+port = 443
+options = { target = "ya.ru:443", server_name = "ya.ru" }
+
+[[connections]]
+id = "{entry_id}-{exit_id}"
+node = "{exit_id}"
+kind = "service"
+sources = ["{entry_id}"]
+adapter = "xray"
+protocol = "vless"
+transport = "raw"
+security = "reality"
+port = 443
+options = { target = "www.microsoft.com:443", server_name = "www.microsoft.com" }
+
+[geodata]
+# Use vpnctl's default Russian domain and IP lists.
+
+[policy]
+default_route = "foreign"
+russian_domains = ["full:ifconfig.su"]
+
+[[checks]]
+node = "{entry_id}"
+route = "russian"
+url = "https://ifconfig.su/json"
+expect = { ip = "{entry_ip}" }
+
+[[checks]]
+node = "{entry_id}"
+route = "foreign"
+url = "https://api4.ipify.org?format=json"
+expect = { ip = "{exit_ip}" }
+
+[[checks]]
+node = "{exit_id}"
+route = "foreign"
+url = "https://1.1.1.1/cdn-cgi/trace"
+response_format = "cloudflare-trace"
+expect = { ip = "{exit_ip}" }
+
+[publication]
+node = "{entry_id}"
+base_url = "https://{entry_dns}.sslip.io:8443/subscriptions"
+tls_certificate = "/etc/letsencrypt/live/{entry_dns}.sslip.io/fullchain.pem"
+tls_key = "/etc/letsencrypt/live/{entry_dns}.sslip.io/privkey.pem"
+websocket_port = 10443

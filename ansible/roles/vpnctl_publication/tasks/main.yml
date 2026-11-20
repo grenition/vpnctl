@@ -26,7 +26,7 @@
 
 - name: Install publication transaction helpers
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../src/vpnctl/{{ item }}"
+    src: "{{ vpnctl_module_source | default(playbook_dir + '/../src/vpnctl') }}/{{ item }}"
     dest: "{{ vpnctl_publication_root }}/{{ item }}"
     owner: root
     group: root

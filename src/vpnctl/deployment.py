@@ -1,3 +1,4 @@
+from vpnctl.resources import PLAYBOOKS
 from dataclasses import asdict
 from ipaddress import ip_address, ip_interface, ip_network
 import json
@@ -9,7 +10,7 @@ from urllib.parse import urlsplit
 from vpnctl.ansible import DeploymentError, NodeResult, RunResult, inventory, run_playbook
 from vpnctl.access import record_activation
 from vpnctl.builtin_adapters import registry
-from vpnctl.bundles import collect_bundle, digest, prepare_bundle
+from vpnctl.bundles import collect_bundle, digest, prepare_controller_bundle
 from vpnctl.errors import VpnctlError
 from vpnctl.node_runtime import ActivationError
 from vpnctl.network import SSH
@@ -21,16 +22,22 @@ from vpnctl.snapshots import save_snapshot, verify_snapshot
 from vpnctl.state import atomic_json
 
 
-def prepare_inventory(network, state, *, public_key=None, admin_cidrs=(), administration=None):
+def management_inventory(network, state, *, bootstrap_users=None):
     try:
         parameters = {node.id: SSH(**state['resources'][node.id]['ssh']) for node in network.nodes if node.provider == 'lima'}
     except (KeyError, TypeError):
         raise DeploymentError('Lima resources are missing; run lab up before apply') from None
-    generated = inventory(network, parameters)
+    users = dict(bootstrap_users or {})
+    users.update({key: record['admin_user'] for key, record in state['nodes'].items() if record.get('admin_user')})
+    return inventory(network, parameters, users=users)
+
+
+def prepare_inventory(network, state, *, public_key=None, admin_cidrs=(), administration=None, bootstrap_users=None):
+    generated = management_inventory(network, state, bootstrap_users=bootstrap_users)
     for node in network.nodes:
-        ssh = parameters.get(node.id) or node.ssh
         host = generated['all']['hosts'][node.id]
-        host['ansible_user'] = state['nodes'].get(node.id, {}).get('admin_user', ssh.user)
+        ssh = SSH(**state['resources'][node.id]['ssh']) if node.provider == 'lima' else node.ssh
+        ssh = ssh.local_paths()
         saved_admin = (administration or {}).get(node.id, {})
         key = public_key or (Path(ssh.identity_file + '.pub') if ssh.identity_file else None)
         key_text = public_key.read_text() if public_key else saved_admin.get('public_key') or (key.read_text() if key else None)
@@ -69,7 +76,7 @@ def prepare_inventory(network, state, *, public_key=None, admin_cidrs=(), admini
     return generated
 
 
-def apply(network, store, *, public_key=None, admin_cidrs=(), playbooks=None, engine=None, runner=run_playbook, grace_seconds=86400):
+def apply(network, store, *, public_key=None, admin_cidrs=(), playbooks=None, engine=None, runner=run_playbook, grace_seconds=86400, bootstrap_users=None):
     if network.project_id != store.project_id:
         raise DeploymentError('State belongs to a different project')
     requested = network
@@ -86,12 +93,12 @@ def apply(network, store, *, public_key=None, admin_cidrs=(), playbooks=None, en
         required = {'foreign'} if node.role == 'exit' else {'russian'} | ({'foreign'} if any(node.id in connection.sources for connection in network.connections) else set())
         if required - {check.route for check in network.checks if check.node == node.id}:
             raise DeploymentError(f'Node {node.id}: checks must cover every required traffic path')
-    playbooks = playbooks or Path(__file__).resolve().parents[2] / 'ansible'
+    playbooks = playbooks or PLAYBOOKS
     with store.lock():
         begin_transitions(requested, store, grace_seconds)
         state = store.read()
         desired = revision(network, state)
-        generated = prepare_inventory(network, state, public_key=public_key, admin_cidrs=admin_cidrs)
+        generated = prepare_inventory(network, state, public_key=public_key, admin_cidrs=admin_cidrs, bootstrap_users=bootstrap_users)
         desired_firewall = {node: list(host['vpnctl_base_listeners']) for node, host in generated['all']['hosts'].items()}
         grace_listeners(store, state, requested, generated)
         for name in sorted({connection.adapter for connection in network.connections}):
@@ -114,14 +121,14 @@ def apply(network, store, *, public_key=None, admin_cidrs=(), playbooks=None, en
             finally:
                 path.unlink(missing_ok=True)
         if network.geodata:
-            bundle = prepare_bundle(network, store.directory / 'geodata', validate_all)
+            bundle = prepare_controller_bundle(network, store.directory / 'geodata', validate_all)
         else:
             validate_all(None)
         releases = {}
         for node_id, (config, check, version) in configs.items():
-            health = [{'url': item.url, 'expect': item.expect} for item in network.checks if item.node == node_id]
+            health = [item.probe() for item in network.checks if item.node == node_id]
             releases[node_id] = save_release(store.directory / 'releases', config, check, engine_version=version,
-                                            config_revision=desired, policy_revision=digest(asdict(network.policy)),
+                                            config_revision=desired, policy_revision=digest(network.policy.canonical()),
                                             health=health, geodata_required=network.geodata is not None,
                                             updates=network.canonical() if network.geodata else None)
         save_snapshot(store, network, state, desired, releases, bundle, generated)
@@ -174,6 +181,10 @@ def activate_releases(network, store, desired, generated, releases, bundle, play
                 state = store.read()
                 state['nodes'][node.id]['admin_user'] = 'vpnadmin'
                 store.save(state)
+                for peer in network.nodes:
+                    if peer.ssh and peer.ssh.via == node.id:
+                        updated = inventory(network, users={node.id: 'vpnadmin'}, only=peer.id)
+                        generated['all']['hosts'][peer.id]['ansible_ssh_common_args'] = updated['all']['hosts'][peer.id]['ansible_ssh_common_args']
                 variables = {'vpnctl_release_source': str(releases[node.id].path), 'vpnctl_release_id': releases[node.id].id,
                              'vpnctl_release_updates': bool(releases[node.id].manifest.get('geodata_updates')),
                              'vpnctl_release_operation': operation}

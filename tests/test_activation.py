@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from vpnctl.node_runtime import ActivationError, Runtime, read_json
+from vpnctl.node_runtime import ActivationError, Runtime, read_json, verify_probe
 from vpnctl.releases import save_release
 
 
@@ -32,6 +32,13 @@ class FakeService:
 
 
 class ActivationTests(unittest.TestCase):
+    def test_trace_probe_requires_one_matching_exit_ip(self):
+        probe = {'response_format': 'cloudflare-trace', 'expect': {'ip': '192.0.2.42'}}
+        verify_probe(probe, b'fl=abc\nip=192.0.2.42\n')
+        for wrong in (b'ip=192.0.2.41', b'ip=192.0.2.41\nip=192.0.2.42', b'<html>'):
+            with self.subTest(wrong=wrong), self.assertRaises(ActivationError):
+                verify_probe(probe, wrong)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

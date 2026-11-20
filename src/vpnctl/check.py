@@ -1,23 +1,23 @@
 from concurrent.futures import ThreadPoolExecutor
 from importlib.resources import files
 import json
-import shlex
 import subprocess
 
+from vpnctl.ansible import connection_options
 from vpnctl.bundles import digest
 from vpnctl.errors import VpnctlError
 from vpnctl.network import SSH
 from vpnctl.revisions import revision
 
 
-def observe(node, state, timeout):
+def observe(node, state, timeout, *, network=None):
     ssh = SSH(**state['resources'][node.id]['ssh']) if node.provider == 'lima' else node.ssh
     if not ssh or not ssh.known_hosts_file:
         raise ValueError('Missing management parameters')
+    ssh = ssh.local_paths()
     user = state['nodes'].get(node.id, {}).get('admin_user', ssh.user)
-    command = ['ssh', '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-o', 'StrictHostKeyChecking=yes',
-               '-o', 'GlobalKnownHostsFile=/dev/null', '-o', f'UserKnownHostsFile={shlex.quote(ssh.known_hosts_file)}',
-               '-o', f'ConnectTimeout={timeout}', '-p', str(ssh.port)]
+    users = {key: item.get('admin_user') for key, item in state['nodes'].items()}
+    command = ['ssh', *connection_options(ssh, network, users), '-o', f'ConnectTimeout={timeout}', '-p', str(ssh.port)]
     if ssh.identity_file:
         command.extend(['-i', ssh.identity_file])
     command.extend(['--', f'{user}@{ssh.host}', f'sudo -n timeout -k 1 {timeout}s python3 -'])
@@ -30,14 +30,13 @@ def check(network, store, *, timeout=45, observer=None):
     network = network.serving()
     if not 1 <= timeout <= 600:
         raise VpnctlError('Check timeout must be between 1 and 600 seconds per node')
-    observer = observer or observe
     state = store.read()
     desired = revision(network, state)
 
     def inspect(node):
         reason = 'no matching probe in the active release'
         try:
-            actual = observer(node, state, timeout)
+            actual = observer(node, state, timeout) if observer else observe(node, state, timeout, network=network)
         except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
             actual = {}
             reason = 'management connection or node inspection unavailable'
@@ -45,7 +44,7 @@ def check(network, store, *, timeout=45, observer=None):
         paths = []
         for item in network.checks:
             if item.node == node.id:
-                probe = observed.get(digest({'url': item.url, 'expect': item.expect}), {})
+                probe = observed.get(digest(item.probe()), {})
                 paths.append({'route': item.route, 'status': probe.get('status', 'not-run'), 'reason': probe.get('reason', reason)})
         service = actual.get('service', 'unknown')
         success = (service == 'active' and actual.get('config_revision') == desired and bool(paths)

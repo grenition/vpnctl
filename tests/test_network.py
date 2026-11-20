@@ -24,6 +24,16 @@ def topology():
 
 
 class NetworkTests(unittest.TestCase):
+    def test_ssh_paths_expand_only_on_the_controller(self):
+        data = topology()
+        data['nodes'][0].update(provider='ssh', ssh={'host': '192.0.2.4', 'user': 'ubuntu',
+                                'identity_file': '~/.ssh/vpn', 'known_hosts_file': '~/.ssh/hosts'})
+        network = parse_network(data)
+        ssh = network.nodes[0].ssh.local_paths()
+        self.assertEqual(ssh.identity_file, str(Path.home() / '.ssh/vpn'))
+        self.assertEqual(ssh.known_hosts_file, str(Path.home() / '.ssh/hosts'))
+        self.assertEqual(network.canonical()['nodes'][0]['ssh']['identity_file'], '~/.ssh/vpn')
+
     def test_parses_independent_groups_and_connections(self):
         network = parse_network(topology())
         self.assertEqual(network.connections[0].sources, ("entry-1",))

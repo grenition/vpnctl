@@ -25,10 +25,11 @@ def xray_network():
 
 
 class XrayTests(unittest.TestCase):
-    def test_builtin_registration_reports_unimplemented_capabilities(self):
+    def test_builtin_registration_supports_default_profile_export(self):
         self.assertIsInstance(registry.get("xray"), XrayAdapter)
+        registry.validate(xray_network())
         with self.assertRaisesRegex(CompatibilityError, "adapter lacks"):
-            registry.validate(xray_network())
+            registry.validate(xray_network(), export_format="unsupported")
 
     def test_saved_secrets_and_rendering_remain_stable(self):
         network = xray_network()
@@ -50,6 +51,22 @@ class XrayTests(unittest.TestCase):
             self.assertNotIn(credential.encode(), configs[0].artifacts[0].content)
             self.assertIn(credential.encode(), configs[1].artifacts[0].content)
             self.assertNotEqual(state["service_secrets"]["cascade"]["uuid"], credential)
+
+    def test_websocket_ingress_is_loopback_only_and_scoped_to_entry(self):
+        from vpnctl.network import Publication
+        network = replace(xray_network(), publication=Publication('entry-1', 'https://vpn.example', websocket_port=10443))
+        with tempfile.TemporaryDirectory() as directory:
+            store = StateStore(Path(directory) / 'state', network.project_id)
+            store.initialize()
+            with store.lock():
+                state = ensure_secrets(store, network)
+            allowed, other = str(uuid.uuid4()), str(uuid.uuid4())
+            state['access'] = {allowed: {'entries': ['entry-1']}, other: {'entries': ['another-entry']}}
+            result = XrayAdapter().generate(network, network.connections[1], state)
+            listener = next(i for i in json.loads(result.artifacts[0].content)['inbounds'] if i['tag'] == 'subscription-ws')
+            self.assertEqual((listener['listen'], listener['port']), ('127.0.0.1', 10443))
+            self.assertEqual(listener['settings']['clients'], [{'id': allowed}])
+            self.assertEqual(listener['streamSettings']['wsSettings']['path'], '/vpn-stream')
 
     def test_overlapping_listeners_rejected_before_secret_changes(self):
         network = xray_network()

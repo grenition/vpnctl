@@ -4,7 +4,8 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from urllib.error import URLError
+import warnings
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from vpnctl.geodat import catalog, validate_policy
@@ -15,16 +16,20 @@ from vpnctl.state import atomic_json, check_private, private_directory, read_pri
 MAX_FILE_SIZE = 128 * 1024 * 1024
 
 
+class SourceUnavailable(GeodataError):
+    pass
+
+
 class SafeRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, url):
         resource_url(url, allow_http=request.full_url.startswith('http://'))
         return super().redirect_request(request, response, code, message, headers, url)
 
 
-def retrieve(url: str, stream, limit: int) -> None:
+def retrieve(url: str, stream, limit: int, *, accept='application/octet-stream') -> None:
     resource_url(url, allow_http=url.startswith('http://'))
     try:
-        request = Request(url, headers={'User-Agent': 'vpnctl/0.1', 'Accept': 'application/octet-stream'})
+        request = Request(url, headers={'User-Agent': 'vpnctl/0.1', 'Accept': accept})
         with build_opener(SafeRedirect()).open(request, timeout=30) as response:
             size = 0
             while chunk := response.read(1024 * 1024):
@@ -32,15 +37,21 @@ def retrieve(url: str, stream, limit: int) -> None:
                 if size > limit:
                     raise GeodataError('Geodata response exceeds its size limit')
                 stream.write(chunk)
-    except (OSError, URLError, ValueError):
-        raise GeodataError('Could not retrieve geodata from the configured source') from None
+    except HTTPError as error:
+        if error.code in (429, 500, 502, 503, 504) or (error.code == 403 and error.headers.get('X-RateLimit-Remaining') == '0'):
+            raise SourceUnavailable(f'Geodata source returned HTTP {error.code}') from None
+        raise GeodataError(f'Geodata source returned HTTP {error.code}') from None
+    except (OSError, URLError):
+        raise SourceUnavailable('Geodata source is unavailable') from None
+    except ValueError:
+        raise GeodataError('Invalid geodata response') from None
 
 
 def fetch_json(url: str) -> dict:
     from io import BytesIO
 
     stream = BytesIO()
-    retrieve(url, stream, 4 * 1024 * 1024)
+    retrieve(url, stream, 4 * 1024 * 1024, accept='application/json')
     try:
         value = json.loads(stream.getvalue())
     except (ValueError, UnicodeError):
@@ -80,7 +91,7 @@ def resolve_assets(network, metadata=fetch_json):
     files = {kind: asdict(asset) | {'format': getattr(network.geodata, kind).format,
                                   'categories': {key: list(value) for key, value in getattr(network.geodata, kind).categories.items()}}
              for kind, asset in assets.items()}
-    manifest = {'schema_version': 1, 'files': files, 'policy_revision': digest(asdict(network.policy))}
+    manifest = {'schema_version': 1, 'files': files, 'policy_revision': digest(network.policy.canonical())}
     manifest['bundle_id'] = digest(manifest)
     return assets, manifest
 
@@ -118,6 +129,27 @@ def prepare_bundle(network, directory: Path, validate, *, metadata=fetch_json, d
             verify_bundle(destination, manifest)
         sync_directory(directory)
     return Bundle(destination, manifest)
+
+
+def prepare_controller_bundle(network, directory, validate, *, metadata=fetch_json, download=retrieve):
+    cache_key = digest({'sources': asdict(network.geodata), 'policy': network.policy.canonical()})
+    pointer = directory / ('verified-' + cache_key + '.json')
+    try:
+        bundle = prepare_bundle(network, directory, validate, metadata=metadata, download=download)
+    except SourceUnavailable:
+        if not pointer.is_file():
+            raise
+        manifest = read_private_json(pointer)
+        contents = {key: value for key, value in manifest.items() if key != 'bundle_id'}
+        if digest(contents) != manifest.get('bundle_id'):
+            raise GeodataError('Cached geodata manifest identity changed')
+        path = directory / manifest['bundle_id']
+        verify_bundle(path, manifest)
+        validate(path)
+        warnings.warn('Geodata source temporarily unavailable; using the last verified bundle for this policy.', stacklevel=2)
+        return Bundle(path, manifest)
+    atomic_json(pointer, bundle.manifest)
+    return bundle
 
 
 def collect_bundle(staging: Path, directory: Path, bundle_id: str) -> Bundle:

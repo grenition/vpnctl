@@ -9,6 +9,7 @@ import tempfile
 
 import ansible_runner
 
+from vpnctl.resources import MODULES, galaxy_directory
 from vpnctl.errors import VpnctlError
 from vpnctl.network import Network, SSH
 from vpnctl.state import atomic_json, check_private, private_directory
@@ -18,23 +19,40 @@ class DeploymentError(VpnctlError):
     pass
 
 
-def inventory(network: Network, lima_ssh: dict[str, SSH] | None = None) -> dict:
+def pinned_options(ssh):
+    if not ssh.known_hosts_file:
+        raise DeploymentError("A known-hosts file is required for SSH")
+    return ["-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={ssh.known_hosts_file}",
+            "-o", "GlobalKnownHostsFile=/dev/null", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"]
+
+
+def connection_options(ssh, network, users):
+    options = pinned_options(ssh)
+    if ssh.via:
+        jump = next(node.ssh for node in network.nodes if node.id == ssh.via).local_paths()
+        user = users.get(ssh.via) or jump.user
+        command = ["ssh", *pinned_options(jump), "-o", "ForwardAgent=no", "-o", "ConnectTimeout=10", "-p", str(jump.port)]
+        if jump.identity_file:
+            command.extend(["-i", jump.identity_file])
+        destination = f"[{ssh.host}]" if ":" in ssh.host else ssh.host
+        command.extend(["-W", f"{destination}:{ssh.port}", "--", f"{user}@{jump.host}"])
+        options.extend(["-o", "ProxyCommand=" + shlex.join(command).replace("%", "%%")])
+    return options
+
+
+def inventory(network: Network, lima_ssh: dict[str, SSH] | None = None, *, users=None, only=None) -> dict:
     hosts = {}
     groups = {"entry": {"hosts": {}}, "exit": {"hosts": {}}}
     for node in network.nodes:
-        if node.desired_state == "absent":
+        if (node.desired_state == "absent" and only is None) or (only is not None and node.id != only):
             continue
         ssh = (lima_ssh or {}).get(node.id) if node.provider == "lima" else node.ssh
         if ssh is None or not ssh.known_hosts_file:
             raise DeploymentError(f"Node {node.id}: verified SSH parameters and known-hosts file are required")
-        options = [
-            "-o", "StrictHostKeyChecking=yes",
-            "-o", f"UserKnownHostsFile={ssh.known_hosts_file}",
-            "-o", "GlobalKnownHostsFile=/dev/null",
-            "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
-        ]
+        ssh = ssh.local_paths()
+        options = connection_options(ssh, network, users or {})
         hosts[node.id] = {
-            "ansible_host": ssh.host, "ansible_user": ssh.user, "ansible_port": ssh.port,
+            "ansible_host": ssh.host, "ansible_user": (users or {}).get(node.id) or ssh.user, "ansible_port": ssh.port,
             "ansible_connection": "ssh", "ansible_ssh_common_args": shlex.join(options),
             "ansible_python_interpreter": "/usr/bin/python3",
             "vpnctl_role": node.role,
@@ -119,18 +137,19 @@ def run_playbook(
     private_directory(runs)
     previous_umask = os.umask(0o077)
     try:
-        with tempfile.TemporaryDirectory(prefix="run-", dir=runs) as directory:
+        with tempfile.TemporaryDirectory(prefix="run-", dir=runs) as directory, tempfile.TemporaryDirectory(prefix="vpnssh-", dir="/tmp") as sockets:
             root = Path(directory)
             private_directory(root / "env")
             atomic_json(root / "inventory.json", generated_inventory)
-            atomic_json(root / "env" / "extravars", variables)
+            atomic_json(root / "env" / "extravars", {"vpnctl_module_source": str(MODULES), **variables})
             config = root / "ansible.cfg"
             config.write_text("[defaults]\nno_log = True\ndisplay_args_to_stdout = False\n[diff]\nalways = False\n")
             environment = {
                 "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}",
                 "ANSIBLE_CONFIG": str(config.resolve()),
-                "ANSIBLE_ROLES_PATH": os.pathsep.join((str(playbook.resolve().parent / "roles"), str(playbook.resolve().parent.parent / ".ansible" / "roles"))),
-                "ANSIBLE_COLLECTIONS_PATH": str(playbook.resolve().parent.parent / ".ansible" / "collections"),
+                "ANSIBLE_SSH_CONTROL_PATH_DIR": sockets,
+                "ANSIBLE_ROLES_PATH": os.pathsep.join((str(playbook.resolve().parent / "roles"), str(galaxy_directory() / "roles"))),
+                "ANSIBLE_COLLECTIONS_PATH": str(galaxy_directory() / "collections"),
                 "ANSIBLE_CALLBACK_PLUGINS": str(Path(__file__).parent / "callback_plugins"),
                 "ANSIBLE_STDOUT_CALLBACK": "vpnctl_quiet",
                 "ANSIBLE_CALLBACKS_ENABLED": "vpnctl_quiet",

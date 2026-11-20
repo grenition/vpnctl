@@ -1,3 +1,4 @@
+from vpnctl.resources import PLAYBOOKS
 from pathlib import Path
 
 from vpnctl.ansible import DeploymentError, run_playbook
@@ -50,7 +51,7 @@ def rollback(network, store, config_revision, *, runner=run_playbook, engine=Non
         except ActivationError:
             raise StateError('Saved rollback artifacts failed verification') from None
         generated = prepare_inventory(target, state, administration=snapshot['administration'])
-        playbooks = Path(__file__).resolve().parents[2] / 'ansible'
+        playbooks = PLAYBOOKS
         preflight = runner(playbooks / 'rollback-preflight.yml', generated, {}, store.directory)
         if preflight.returncode:
             report = {'success': False, 'config_revision': config_revision, 'phase': 'preflight',

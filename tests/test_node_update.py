@@ -1,4 +1,4 @@
-from dataclasses import asdict, replace
+from dataclasses import replace
 import hashlib
 from pathlib import Path
 import tempfile
@@ -34,7 +34,7 @@ class NodeUpdateTests(unittest.TestCase):
                                 metadata=self.metadata, download=self.download)
         self.updater.promote(bundle)
         self.release = save_release(self.root / 'releases', {}, {}, engine_version='26.11.9',
-                                    config_revision='a' * 64, policy_revision=digest(asdict(self.network.policy)),
+                                    config_revision='a' * 64, policy_revision=digest(self.network.policy.canonical()),
                                     health=[{'url': 'http://fixture.test/whoami', 'expect': {'node': 'exit-1'}}],
                                     geodata_required=True, updates=self.network.canonical())
         self.runtime.activate(self.release.id, bundle.manifest['bundle_id'])
@@ -177,12 +177,12 @@ class NodeUpdateTests(unittest.TestCase):
                                metadata=self.metadata, download=self.download)
         self.updater.promote(stale)
         release = save_release(self.root / 'releases', {}, {}, engine_version='26.11.9',
-                               config_revision='b' * 64, policy_revision=digest(asdict(policy)),
+                               config_revision='b' * 64, policy_revision=digest(policy.canonical()),
                                health=self.release.manifest['health'], geodata_required=True, updates=network.canonical())
         result = self.runtime.activate(release.id, stale.manifest['bundle_id'])
         self.assertTrue(result['success'])
         actual = read_json(self.root / 'current/geodata/manifest.json')
-        self.assertEqual(actual['policy_revision'], digest(asdict(policy)))
+        self.assertEqual(actual['policy_revision'], digest(policy.canonical()))
         self.assertTrue(all(item['version'] == 'v2' for item in actual['files'].values()))
         self.assertTrue((self.root / 'current/geodata/geoip.dat').read_bytes().endswith(b'\x18\x00'))
 

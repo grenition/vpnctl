@@ -1,3 +1,4 @@
+from vpnctl.resources import PLAYBOOKS
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,10 +11,10 @@ def stop_managed(network, store, node, *, runner=run_playbook):
     parameters = {}
     if node.provider == 'lima':
         parameters[node.id] = SSH(**state['resources'][node.id]['ssh'])
-    targets = inventory(replace(network, nodes=(replace(node, desired_state='draining'),)), parameters)
+    targets = inventory(network, parameters, only=node.id, users={key: item.get('admin_user') for key, item in state['nodes'].items()})
     host = targets['all']['hosts'][node.id]
     host['ansible_user'] = state['nodes'].get(node.id, {}).get('admin_user', host['ansible_user'])
-    playbook = Path(__file__).resolve().parents[2] / 'ansible/stop-managed.yml'
+    playbook = PLAYBOOKS / 'stop-managed.yml'
     result = runner(playbook, targets, {}, store.directory)
     if result.returncode or result.nodes[node.id].status != 'success':
         raise DeploymentError(f'Node {node.id}: stopping managed services failed')
