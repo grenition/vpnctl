@@ -1,43 +1,43 @@
 # vpnctl
 
-`vpnctl` собирает личный VPN из двух серверов. Вы указываете их адреса в одном файле, запускаете `vpnctl apply` и добавляете полученную ссылку в Happ.
+`vpnctl` sets up a personal VPN on two servers. Put their addresses in a TOML file, run `vpnctl apply`, and import the subscription URL into Happ.
 
-Устройство подключается к **входному серверу**. В стандартной конфигурации российские сайты видят его IP, а остальные публичные IPv4-адреса — IP **выходного сервера**. Выбирайте расположение серверов по тому, какие адреса должны видеть сайты. Если второй сервер отключится, зарубежные соединения завершатся ошибкой.
+Your device connects to the **entry server**. By default, Russian destinations see the entry's IP and other public IPv4 destinations see the **exit server's** IP. Choose the locations according to the addresses you want sites to see. If the exit goes offline, connections that require it fail.
 
-[Что изменилось и как обновить действующую сеть](CHANGELOG.md)
+[Changes and upgrade instructions](CHANGELOG.md)
 
-## Что понадобится
+## Requirements
 
-- **Два отдельных сервера с Ubuntu 24.04** и публичным IPv4 у каждого. Используйте выделенные под VPN серверы: при настройке CLI создаёт администратора, меняет правила входа по SSH и настраивает межсетевой экран.
-- **Доступ к обоим серверам по SSH**. Подойдёт `root` или пользователь, который может запускать `sudo` без пароля. После настройки CLI входит по ключу как `vpnadmin` и разрешает SSH с адресов управления. Сохраните доступ к веб-консоли провайдера на случай смены вашего IP.
-- **Компьютер для управления** с OpenSSH (`ssh`, `ssh-keygen`, `ssh-copy-id`) и `uv`. Автоматическая установка компонентов поддерживает Linux на x86-64 и ARM64 и macOS на Apple Silicon. Устройство с Happ может быть другим. [Установка uv](https://docs.astral.sh/uv/getting-started/installation/)
+- **Two Ubuntu 24.04 servers** with a public IPv4 address each. Use dedicated servers. Setup creates an administrator, changes SSH access rules and configures the firewall.
+- **SSH access to both servers** as `root` or a user with passwordless `sudo`. After setup the CLI uses key authentication as `vpnadmin` and restricts SSH to management addresses. Keep access to the provider's recovery console in case your IP changes.
+- **A management computer** with OpenSSH (`ssh`, `ssh-keygen`, `ssh-copy-id`) and `uv`. Automatic tool installation supports x86-64 and ARM64 Linux and Apple Silicon macOS. Happ can run on a separate device. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
-Если провайдер отдельно фильтрует входящие соединения, разрешите следующие **TCP-порты**. Порт SSH по умолчанию — 22.
+If the provider also filters incoming traffic, allow the following TCP ports. SSH uses port 22 by default.
 
-| Сервер | Доступ снаружи |
+| Server | Incoming connections |
 | --- | --- |
-| Входной | SSH с вашего компьютера, 80 для получения и продления сертификата, 443 и 8443 для VPN и подписки |
-| Выходной | SSH и 443 с IP входного сервера |
+| Entry | SSH from your management computer, port 80 for certificate issuance and renewal, ports 443 and 8443 for VPN traffic and subscriptions |
+| Exit | SSH and port 443 from the entry server's IP |
 
-## 1. Установите CLI
+## 1. Install the CLI
 
-Готовые пакеты появятся в разделе [Releases](https://github.com/grenition/self-managed-vpn/releases). До первого релиза используйте установку из исходников ниже. Если у вас уже есть файл `.whl`, откройте терминал в папке с ним и выполните:
+Download a wheel from [GitHub Releases](https://github.com/grenition/self-managed-vpn/releases) when available. From a directory containing just the downloaded vpnctl wheel, run the command below in a shell that expands wildcards. You can also substitute the exact filename.
 
 ```sh
-uv tool install --python 3.13 ./vpnctl-0.1.1-py3-none-any.whl
+uv tool install --python 3.13 ./vpnctl-*.whl
 ```
 
-**Из исходников:** клонируйте репозиторий через кнопку **Code**, откройте его папку и выполните:
+**From source:** clone the repository, open its directory and run the following command.
 
 ```sh
 uv tool install --python 3.13 .
 ```
 
-`uv` сам установит нужную версию Python и зависимости в отдельную папку. Проверьте установку командой `vpnctl --version`. Если терминал ещё не видит команду, выполните `uv tool update-shell` и откройте терминал заново. [Как uv устанавливает команды](https://docs.astral.sh/uv/guides/tools/)
+`uv` installs Python and the dependencies into an isolated environment. Check the installation with `vpnctl --version`. If your shell cannot find the command, run `uv tool update-shell` and open a new terminal. [How uv installs tools](https://docs.astral.sh/uv/guides/tools/)
 
-## 2. Укажите адреса серверов
+## 2. Set the server addresses
 
-Создайте отдельную папку для своей сети. Сохраните в ней файл **`network.toml`** и замените оба примерных адреса на публичные IPv4 своих серверов.
+Create a directory for your network. Save the following as **`network.toml`**, replacing the example addresses with your servers' public IPv4 addresses.
 
 ```toml
 [entry]
@@ -47,7 +47,7 @@ address = "192.0.2.10"
 address = "198.51.100.20"
 ```
 
-При первом запуске CLI предложит создать ключ `~/.ssh/vpn`, если его ещё нет. Если провайдер уже установил ваш публичный ключ, укажите путь к соответствующему ключу на компьютере. Для этого добавьте в конец файла необязательную секцию, заменив значения на свои:
+On the first run, the CLI offers to create `~/.ssh/vpn` if the key does not exist. If your provider already installed a public key, add this optional section and point it at the matching key on your computer.
 
 ```toml
 [ssh]
@@ -55,39 +55,39 @@ user = "ubuntu"
 identity_file = "~/.ssh/my-vpn-key"
 ```
 
-Эта секция задаёт общие настройки SSH обоих серверов. По умолчанию CLI использует пользователя `root`, порт `22` и файл `~/.ssh/vpn.known_hosts` для проверки подлинности серверов. Ключу с паролем понадобится SSH-агент: добавьте ключ командой `ssh-add`, указав путь к нему.
+These SSH settings apply to both servers. Defaults are `root`, port `22` and `~/.ssh/vpn.known_hosts` for host verification. For a passphrase-protected key, run `ssh-add` with the key path first.
 
-## 3. Запустите VPN
+## 3. Start the VPN
 
-В папке с `network.toml` выполните:
+From the directory containing `network.toml`, run the following command.
 
 ```sh
 vpnctl apply
 ```
 
-При первом входе сравните отпечаток ключа каждого сервера с данными в консоли провайдера. Если для установки публичного ключа нужен пароль сервера, введите его в запросе SSH.
+On first connection, compare each server's SSH host key fingerprint with the one in the provider console. Enter your server password at the SSH prompt if it is needed to install the public key.
 
-CLI установит службы, получит HTTPS-сертификат, проверит оба маршрута и опубликует подписку. Для стандартной схемы имя сервера предоставляет `sslip.io`, сертификат выпускает Let’s Encrypt. Первый запуск требует доступа в интернет с компьютера и серверов.
+The CLI installs the services, obtains an HTTPS certificate, checks both routes and publishes the subscription. The default setup uses `sslip.io` for the hostname and Let’s Encrypt for the certificate. The management computer and both servers need internet access during initial setup.
 
-## 4. Подключитесь через Happ
+## 4. Connect with Happ
 
 ```sh
 vpnctl access url
 ```
 
-Скопируйте HTTPS-ссылку. В Happ добавьте подписку из буфера обмена, выберите её профиль и включите VPN. Ссылка даёт доступ к вашей сети любому, кто её получит.
+Copy the HTTPS URL. In Happ, import the subscription from the clipboard, select its profile and connect. Anyone with this link can use your VPN.
 
-Проверить серверы можно командой `vpnctl check`: строки `russian: passed` и `foreign: passed` у входного сервера означают, что проверки увидели ожидаемые IP. Для проверки устройства откройте в браузере сервис определения IP за пределами России — он должен показать адрес выходного сервера.
+Run `vpnctl check` to verify the servers. On the entry, `russian: passed` and `foreign: passed` confirm the expected egress IPs. From a connected device, open a foreign IP-check service and verify that it shows the exit server's address.
 
-## После первого запуска
+## After setup
 
-| Что нужно сделать | Команды |
+| Task | Instructions |
 | --- | --- |
-| Применить изменения или повторить прерванную настройку | В той же папке выполните `vpnctl apply`. Действующие ссылки сохранятся. |
-| Выдать отдельную ссылку | `vpnctl access issue`, затем `vpnctl apply`. Найдите номер через `vpnctl access list` и выполните, например, `vpnctl access url --access-index 2`. |
-| Обновить профиль на устройстве | Обновите подписку в Happ и переподключитесь. |
-| Найти причину сбоя | `vpnctl check --json` показывает состояние SSH, службы VPN и каждого проверяемого маршрута. |
+| Apply changes or retry setup | Run `vpnctl apply` from the same directory. Existing links stay valid. |
+| Issue a separate link | Run `vpnctl access issue`, then `vpnctl apply`. Find the index with `vpnctl access list` and run, for example, `vpnctl access url --access-index 2`. |
+| Refresh a device profile | Refresh the subscription in Happ and reconnect. |
+| Diagnose a failure | Run `vpnctl check --json` for SSH, VPN service and per-route results. |
 
-Сохраните **`network.toml` и всю папку `.vpnctl/` рядом с ним** в зашифрованной резервной копии. В ней лежат ключи VPN, выданные доступы и данные для восстановления. Отдельно сохраните SSH-ключ и файл известных серверов. На другом компьютере восстановите эти файлы перед следующим `apply`.
+Keep an encrypted backup of **`network.toml` and the entire adjacent `.vpnctl/` directory**. They hold VPN keys, issued access and recovery state. Back up the SSH key and known-hosts file separately. When moving to another management computer, restore these files before running `apply`.
 
-Для сети с другими правилами, несколькими входами или собственным доменом используйте полный формат конфигурации. [Пример полного TOML](lab/routed.example.toml) · [Архитектура и маршруты](docs/architecture.md)
+Use the full configuration format for custom routing, multiple entries or your own domain. [Full TOML example](lab/routed.example.toml) and [architecture and routing](docs/architecture.md)

@@ -1,182 +1,182 @@
-# Эксплуатация и испытания VPN
+# VPN operations and pilot tests
 
-На двух узлах пилот проверяет каскад, одну ссылку Happ и российские маршруты. Дополнительные узлы позволяют проверить переключение и изменение состава сети; провайдеры, сроки и конфигурации пока остаются предложениями.
+The two-node pilot exercises the cascade, a personal Happ subscription and domestic routing. Additional nodes allow failover and resizing tests. The providers, timelines and configurations below are proposals.
 
-Дата: **17 ноября 2026 года**. Схема компонентов находится в [архитектуре](architecture.md), основания выбора — в [исследовании](research.md).
+Pilot plan, **17 November 2026**. See the [architecture](architecture.md) for components and the [research report](research.md) for the reasoning behind the choices.
 
-## Выбор провайдеров
+## Choosing providers
 
-| Кандидат | Что удалось проверить | Что проверить до покупки |
+| Candidate | Evidence at the time of review | Check before purchase |
 | --- | --- | --- |
-| Serverum, Москва | Страница показывает 1 CPU, 1 ГБ RAM, 20 ГБ NVMe и IPv4 за 282 ₽/мес. с НДС | API создания и удаления, cloud-init, ограничения прокси и трафика, доступность из клиентских сетей |
-| Timeweb Cloud | Документация описывает cloud-init; открытая тарифная страница показывает MSK Ultra 15 за 1 920 ₽/мес. | Подходящий тариф, стоимость IPv4, ASN, условия трафика и проксирования |
-| Hetzner, зарубежный выход | Публичная страница описывает облако и API; один ноябрьский отчёт фиксирует проблемы прямого доступа из РФ | Текущая цена и наличие ресурсов, доступность именно с RU-входов, регистрация и оплата |
-| Vultr или Linode, кандидат для зарубежного выхода | Участник net4people сообщает об их доступности с проверенной линии 15 ноября | Цена с трафиком, API, регистрация, доступность нужных сервисов с выданного IP |
+| Serverum, Moscow | Listed one CPU, 1 GB RAM, 20 GB NVMe and IPv4 for RUB 282/month including VAT | Provisioning and deletion APIs, cloud-init, proxy and traffic limits, reachability from client networks |
+| Timeweb Cloud | Documented cloud-init and listed MSK Ultra 15 for RUB 1,920/month | Suitable plan, IPv4 price, ASN, traffic and proxy terms |
+| Hetzner, foreign exit | Published cloud and API documentation. One November report described direct connectivity problems from Russia | Current pricing and availability, reachability from the selected Russian entries, registration and payment |
+| Vultr or Linode, possible foreign exit | A net4people participant reached both from one connection on 15 November | Price including traffic, API, registration and target service availability from the assigned IP |
 
-Источники: [Serverum](https://serverum.ru/), [Timeweb цены](https://timeweb.cloud/services/vds-vps), [Timeweb cloud-init](https://timeweb.cloud/docs/cloud-servers/manage-servers/cloud-init), [Hetzner](https://www.hetzner.com/cloud/), [полевое наблюдение](https://github.com/net4people/bbs/issues/671#issuecomment-6893004368).
+Sources include [Serverum](https://serverum.ru/), [Timeweb pricing](https://timeweb.cloud/services/vds-vps), [Timeweb cloud-init](https://timeweb.cloud/docs/cloud-servers/manage-servers/cloud-init), [Hetzner](https://www.hetzner.com/cloud/) and the [field report](https://github.com/net4people/bbs/issues/671#issuecomment-6893004368).
 
-Тариф Timeweb в таблице — конкретный показанный вариант, а не утверждение о минимальной цене провайдера. Цена Hetzner €5,49 из предыдущего ответа не входит в смету: прежний источник при повторном открытии вернул 404.
+The Timeweb figure applies to the plan shown. The former source for a EUR 5.49 Hetzner price returned HTTP 404, so the estimate excludes that figure.
 
-До выбора площадок проверить:
+Before selecting a site, check the following.
 
-1. Создание VPS, передачу начальной конфигурации и удаление через API.
-2. Независимость ASN и операторов сети у резервных узлов.
-3. Выдачу нового адреса и возможность сменить подсеть или провайдера.
-4. Включённый объём трафика, превышение квоты и ограничения длительной нагрузки.
-5. Условия использования прокси и доступность регистрации/оплаты для владельца.
-6. Консоль восстановления, когда SSH и VPN не отвечают.
+1. Provision a VPS, supply its initial configuration and delete it through the API.
+2. Check that backups use independent ASNs and network operators.
+3. Verify address replacement and whether switching subnet or provider is possible.
+4. Check the included traffic, overage fees and sustained-load limits.
+5. Review proxy terms and the owner's registration and payment options.
+6. Verify recovery console access when both SSH and VPN are unavailable.
 
-Для пилота предлагается почасовая или помесячная оплата. Длительная предоплата уменьшает свободу замены площадки после блокировки.
+Hourly or monthly billing makes it easier to replace a provider during the pilot. Long prepayments tie funds to the original site.
 
-## Домен и DNS
+## Domain and DNS
 
-Porkbun подходит как кандидат при доступной регистрации и оплате: страница публикует `.com` от $11,81, а API позволяет управлять DNS и nameservers. Итоговую цену регистрации и продления конкретного имени нужно проверить перед оплатой. [Цены](https://porkbun.com/products/domains/com), [API](https://porkbun.com/api/json/v3/documentation).
+Porkbun listed .com domains from USD 11.81 and offered DNS and nameserver management through its API. Verify signup eligibility, payment, initial registration and renewal prices for the requested name. [Pricing](https://porkbun.com/products/domains/com) and [API](https://porkbun.com/api/json/v3/documentation)
 
-Регистратор не определяет прохождение HTTPS через фильтры оператора. Основной и резервный домены должны допускать перенос DNS и хостинга независимо от VPN-узлов.
+Registrar choice alone cannot guarantee HTTPS reachability. Both primary and fallback domains should allow DNS and hosting moves independently of the VPN nodes.
 
-Для собственных DNS-записей пилот начинает с TTL 300 секунд. TTL не гарантирует восстановление за пять минут: клиентские кэши, блокировка домена и уже открытые соединения могут сохранять отказ.
+Start the pilot with a 300-second TTL for owned DNS records. Caches, domain blocking and existing connections can extend recovery beyond five minutes.
 
-## Бюджет
+## Budget
 
-Ниже приведены **расчётные лимиты закупки**, а не подтверждённые предложения провайдеров. Они позволяют проверить, укладывается ли выбранная корзина в бюджет, который ещё предстоит определить.
+These **purchasing estimates** give the pilot a way to price the complete configuration against a budget the owner has yet to set.
 
-| Статья | Допущение | В месяц |
+| Item | Assumption | Monthly cost |
 | --- | --- | ---: |
-| Российские входы | N × 500 ₽, включая необходимые адреса | 500 × N ₽ |
-| Зарубежные выходы | M × 800 ₽, включая адреса и достаточную квоту трафика | 800 × M ₽ |
-| Два домена | Резерв расходов на год, распределённый по месяцам | 200 ₽ |
-| Подписки и служебные расходы | Статика или HTTP-сервисы на имеющихся узлах, хранение резервных копий | 200 ₽ |
-| Ротация | Временное одновременное существование старых и новых узлов | 400 ₽ |
-| **Итого** | N и M меняются независимо | **500 × N + 800 × M + 800 ₽** |
+| Russian entries | RUB 500 per node including addresses | RUB 500 × N |
+| Foreign exits | RUB 800 per node including addresses and a sufficient traffic quota | RUB 800 × M |
+| Two domains | Annual allowance spread over 12 months | RUB 200 |
+| Subscriptions and operations | Static hosting or HTTP services on existing nodes, plus backups | RUB 200 |
+| Rotation | Temporary overlap between old and new nodes | RUB 400 |
+| **Total** | Vary N and M independently | **RUB (500 × N + 800 × M + 800)** |
 
-| Состав | Расчёт в месяц | Назначение примера |
+| Inventory | Monthly estimate | Example use |
 | --- | ---: | --- |
-| 1 RU + 1 EU | 2 100 ₽ | Возможный старт с двух узлов |
-| 3 RU + 1 EU | 3 100 ₽ | Добавление российских входов без изменения числа выходов |
-| 2 RU + 1 EU | 2 600 ₽ | Сокращение числа входов с трёх до двух |
-| 2 RU + 2 EU | 3 400 ₽ | Один из вариантов резервирования обоих участков |
+| 1 RU + 1 EU | RUB 2,100 | Two-node starting configuration |
+| 3 RU + 1 EU | RUB 3,100 | Add Russian entries while retaining one exit |
+| 2 RU + 1 EU | RUB 2,600 | Reduce the entry count from three to two |
+| 2 RU + 2 EU | RUB 3,400 | Provide redundancy for both hops |
 
-Платный CDN, превышение трафика, комиссии оплаты, отдельная машина для панели и возможные расходы на функции Happ в расчёт не входят. Если корзина превышает лимиты, нужно пересчитать её, а не переносить эти суммы в обещанный тариф.
+Price a paid CDN, bandwidth overages, payment fees, a separate panel host and any paid Happ features separately. Recalculate the estimate if the provider quotes exceed these allowances.
 
-## Размер серверов и трафик
+## Server sizing and traffic
 
-Для узла без панели начальная конфигурация пилота — 1–2 vCPU и 1–2 ГБ RAM. Эти значения задают старт измерений; нагрузочный тест определит необходимый размер.
+Start measurements with 1–2 vCPUs and 1–2 GB RAM per node without a panel. Use the load test to determine actual requirements.
 
-При потреблении 100 ГБ на человека десять пользователей передадут 1 ТБ в месяц. Через каскад этот объём проходит и RU-, и EU-площадку, поэтому нужно учитывать правила тарификации обоих провайдеров.
+At 100 GB per user, ten users transfer 1 TB/month. The traffic crosses both sites, so check how each provider bills it.
 
-Если десять пользователей одновременно потребляют по 5 Мбит/с, полезная нагрузка составляет 50 Мбит/с до накладных расходов. При резервировании суммарная доступная мощность оставшихся узлов должна покрывать нагрузку после отказа одного узла; добавление RU-входов не увеличивает пропускную способность единственного EU-выхода.
+Ten concurrent users at 5 Mbit/s each need 50 Mbit/s before overhead. Size the surviving nodes to carry the load after a failure. Adding entries cannot increase the capacity of a single exit.
 
-## Добавление и удаление узлов
+## Adding and retiring nodes
 
-Администратор меняет желаемый состав в едином списке и запускает применение. Автоматизация сравнивает его с фактическими ресурсами: создаёт недостающие узлы, обновляет зависимые конфигурации и выводит лишние узлы из эксплуатации.
+The operator edits the desired inventory and applies it. The proposed controller reconciles actual resources, provisions missing nodes, updates dependents and retires surplus nodes.
 
-1. При добавлении подготовить сервер и доступы, проверить маршруты, затем включить его в конфигурации зависимых узлов и подписки.
-2. При удалении убрать сервер из новых конфигураций, проверить применение на зависимых RU-входах и дать клиентам время обновиться.
-3. Сохранить старый узел до завершения перехода либо до настроенного предельного срока; затем отозвать его служебные ключи и удалить ресурс.
-4. При сбое продолжить с фактического состояния или вернуть предыдущую конфигурацию; повторный запуск не должен создавать дубликаты.
+1. Prepare the new node and credentials, verify routes, then add the node to dependent configurations and subscriptions.
+2. Remove a retiring node from new profiles, verify that dependent entries applied the change and give clients time to refresh.
+3. Retain the old node until clients transition or the configured deadline expires. Then revoke its service keys and remove the resource.
+4. On failure, resume from observed state or restore the previous configuration. Retries must reuse existing resources.
 
-Вывод RU-входа зависит от обновления клиентских подписок. Вывод EU-выхода требует также обновить все использующие его RU-входы; вернувшийся после сбоя RU-узел должен применить текущую конфигурацию до обслуживания клиентов.
+Retiring an entry requires clients to update. Retiring an exit also requires every dependent entry to update. An entry returning from an outage must apply current state before serving clients again.
 
-Сохранение URL не означает мгновенного применения нового состава. Клиент со старым профилем может продолжать использовать удаляемый узел; автоматизация должна показывать срок его отключения и оставшиеся подключения, не обещая бесшовный переход для устройств, которые долго не выходили в сеть.
+A stable URL preserves access to the updated inventory. A cached profile may keep using a draining node. Show the shutdown deadline and remaining connections so operators can account for devices that have been offline.
 
-В Happ 6.4.0 на macOS после изменения состава входов обновите подписку и переподключите туннель. В сборке 2611051059 Xray 26.10.31 загрузил профиль с двумя входами при запуске. Когда стенд одновременно отключил основной вход и раздачу подписки, новый запрос прошёл через сохранённый резервный вход.
+On macOS with Happ 6.4.0, refresh the subscription and reconnect after changing entries. In build 2611051059, Xray 26.10.31 loaded a two-entry profile at startup. When the lab stopped both the primary entry and subscription host, a new request used the cached fallback entry.
 
-## Автоматическая замена узла
+## Automated node replacement
 
-Управляющий процесс хранит перечень узлов, версии компонентов, ссылки на секреты и активную версию конфигурации. Первый запуск может выполняться с компьютера администратора; автоматическая реакция без его участия потребует постоянно доступного исполнителя.
+The controller stores node inventory, component versions, secret references and the active configuration revision. An administrator's workstation can initiate deployment. Unattended recovery requires an available runner.
 
-1. Классифицировать отказ: процесс, конфигурация, IP, подсеть или путь конкретного оператора.
-2. Выбрать замену с учётом провайдера и ASN, а не только свободного IP.
-3. Создать VPS через API и передать cloud-init либо подготовленный образ.
-4. Установить закреплённые версии, ключи, сертификаты и маршрутную политику.
-5. Проверить конфигурацию и реальный HTTPS-запрос через новый узел.
-6. Проверить российские назначения и отсутствие непредусмотренного прямого выхода.
-7. Обновить оба сервера подписки и конфигурации зависимых узлов.
-8. Сохранить старый узел на время перехода клиентов и удалить после проверки либо по заданному сроку.
+1. Classify the fault as a process, configuration, IP, subnet or carrier-path problem.
+2. Choose a replacement based on provider and ASN as well as address availability.
+3. Provision through the provider API with cloud-init or a prepared image.
+4. Install the pinned versions, keys, certificates and routing policy.
+5. Validate the configuration and send an HTTPS request through the new node.
+6. Verify domestic routes and check for unintended direct egress.
+7. Update both subscription endpoints and all dependent node configurations.
+8. Keep the old node during client migration. Remove it after verification or at the configured deadline.
 
-Ручной вход по SSH не требуется; Ansible при необходимости может использовать SSH автоматически. Исполнитель должен находиться в сети, из которой доступен путь управления, либо использовать механизмы провайдера.
+Ansible can use SSH without interactive login. Run it from a network that can reach the management endpoint or use the provider's management facilities.
 
-Повторный запуск операции не должен создавать дополнительные VPS без учёта уже созданных ресурсов. Для защиты бюджета нужны лимит одновременно создаваемых узлов, предел расходов и остановка после повторных неудач.
+Track resources across retries to avoid duplicate VPS instances. Cap concurrent provisioning, limit spending and stop after repeated failures.
 
-## Обновления и откат
+## Updates and rollback
 
-Каждый выпуск фиксирует версии серверного Xray, клиентских сборок Happ, конфигурации и геоданных. Обновление проверяется на одном узле и одном устройстве до распространения остальным пользователям.
+Record the server Xray version, Happ builds, configuration revision and geodata for each rollout. Test the update on one node and one device before wider deployment.
 
-Генератор сначала публикует согласованный комплект на резервной площадке, затем на основной. Он не заменяет рабочий комплект частично загруженными файлами и сохраняет предыдущую версию.
+Publish a complete bundle to the backup endpoint before the primary. Keep the working and previous bundles available while uploading new files.
 
-Отзыв доступа удаляет учётные данные со всех входов, прямых выходов и зеркал подписки. Удаление одного URL не отзывает уже скачанные пользователем ключи; завершение действующих сессий проверяется отдельно.
+Revocation removes credentials from all entries, direct exits and subscription mirrors. Removing a subscription URL leaves downloaded credentials on devices. Verify termination of active sessions separately.
 
-## Метрики
+## Metrics
 
-| Метрика | Для чего нужна |
+| Metric | Purpose |
 | --- | --- |
-| Доля успешных HTTPS-запросов через каждый путь | Выбор основного и резервного подключения |
-| Время до первого ответа и p95 задержки | Сравнение путей и ухудшений |
-| Скорость передачи, потери, CPU и RAM | Подбор размера VPS |
-| Число смен выхода и внешнего IP | Поиск слишком частого переключения |
-| Возраст конфигурации и геоданных | Обнаружение застрявших обновлений |
-| Время замены узла и фактическая стоимость | Проверка автоматизации и бюджета |
+| Successful HTTPS requests per path | Select primary and fallback connections |
+| Time to first response and p95 latency | Compare paths and detect degradation |
+| Throughput, loss, CPU and RAM | Size the VPS |
+| Exit and public IP changes | Detect excessive switching |
+| Configuration and geodata age | Detect stalled updates |
+| Node replacement time and actual cost | Check recovery and budget assumptions |
 
-Для постоянного мониторинга достаточно небольшого HTTPS-ответа через туннель. Загрузки 1 и 16 МиБ выполнять при диагностике и по ограниченному расписанию, чтобы проверки сами не расходовали заметную часть квоты.
+Use a small HTTPS response for continuous monitoring. Reserve 1 MiB and 16 MiB downloads for diagnosis and limited scheduled tests to conserve quota.
 
-Тестовый ресурс должен возвращать ожидаемые HTTP-статус, размер и содержимое. Ответ 403, ошибка приложения или запрет со стороны целевого сайта не доказывают блокировку туннеля.
+Verify the expected HTTP status, size and content. A 403, application error or destination-side restriction alone cannot establish a tunnel failure.
 
-## Матрица пилота
+## Pilot matrix
 
-Вариант длительности: 72 часа первоначальных проверок и 7–14 дней наблюдений после исправлений. Эти интервалы служат ориентиром; состав сети, доступные тестировщики и результаты определят фактический объём пилота.
+Allow 72 hours for initial testing and 7–14 days of observation after fixes. Adjust coverage according to the inventory, available testers and results.
 
-| Измерение | Покрытие |
+| Dimension | Coverage |
 | --- | --- |
-| Мобильные сети | МТС, МегаФон, Билайн, T2 по мере доступа к тестировщикам |
-| Домашние сети | Не менее двух независимых операторов |
-| География | Москва и хотя бы одна дополнительная точка при наличии тестировщика |
-| Клиенты | Каждая ОС, которая войдёт в фактический набор пользователей |
-| macOS | DMG и App Store проверять отдельно, если используются обе сборки |
-| Транспорты | Оба TCP-варианта; Hysteria2 отдельной строкой |
-| Режим сети | Wi-Fi, LTE/5G, переключение между ними, фон и пробуждение |
-| Белые списки | Только реальные наблюдения такого режима; отсутствие теста отмечать явно |
+| Mobile carriers | MTS, MegaFon, Beeline and T2 as testers become available |
+| Home networks | At least two independent providers |
+| Geography | Moscow and at least one additional location if a tester is available |
+| Clients | Every OS that users will run |
+| macOS | Test DMG and App Store builds separately if both are in use |
+| Transports | Both TCP candidates and a separate Hysteria2 result |
+| Network state | Wi-Fi, LTE/5G, switching networks, background operation and wake |
+| Allowlist mode | Record actual observations and identify missing tests |
 
-Проверка одного бренда оператора в одном регионе не покрывает все его сетевые сегменты. Отчёт должен сохранять время, регион, сеть, версию клиента и идентификатор конфигурации.
+A single carrier in one region covers only part of its network. Record time, region, network, client version and configuration ID with each result.
 
-## Проверки отказов
+## Failure tests
 
-Все строки ниже описывают будущие испытания; результатов пока нет.
+The following are proposed tests and expected results.
 
-| Проверка | Ожидаемый результат |
+| Test | Expected result |
 | --- | --- |
-| Остановить RU A при наличии другого доступного пути | Клиент выбирает этот путь без импорта новой ссылки |
-| Остановить EU A при наличии EU B | RU-вход выбирает EU B, новые запросы восстанавливаются |
-| Остановить единственный RU-вход | Каскад недоступен; только заранее разрешённый и доступный прямой EU-путь может сохранить зарубежный доступ |
-| Остановить единственный EU-выход | Зарубежный доступ блокируется, российские назначения сохраняют предусмотренный местный маршрут |
-| Изменить RU: 1 → 3 → 2 при одном EU | Прежняя ссылка получает актуальный состав; удаление одного входа не меняет ключи и идентификаторы остальных |
-| Изменить EU: 1 → 2 → 1 | RU-входы применяют состав выходов; удалённый узел не остаётся в активных конфигурациях |
-| Повторить применение без изменения состава | Автоматизация не создаёт дополнительные VPS и не меняет ключи |
-| Прервать создание узла до публикации | Рабочие пути сохраняются, повторный запуск продолжает операцию без дубликатов |
-| Вернуть клиента со старой подпиской после удаления входа | Проверить обновление через прежний URL; до него не обещать доступ, если сохранённые пути уже недоступны |
-| Отключить все зарубежные пути | Разрешённый зарубежный трафик блокируется, не уходит напрямую |
-| Сделать основной адрес подписки недоступным до первого импорта | Проверенный механизм резервного URL загружает подписку |
-| Вернуть с основного адреса HTTP 500 или таймаут | Happ получает рабочую версию с резерва |
-| Вернуть HTTP 200 с повреждённым JSON | Клиент сохраняет рабочую конфигурацию; отдельно измеряется, обращается ли он к резерву |
-| Заблокировать сервис проверки Provider ID | Зафиксировать, какие функции сохраняются и как долго |
-| Остановить оба адреса подписки | Уже сохранённая конфигурация продолжает обслуживать доступные узлы |
-| Обновить JSON при работающем туннеле | Зафиксировать момент применения и необходимость reconnect |
-| Опубликовать повреждённые геофайлы | Клиент и серверы не переходят на неполный комплект |
-| Направить RU-домен через клиентский прокси намеренно | RU-вход выпускает его в РФ; счётчики и контролируемый тест не фиксируют отправку в EU-туннель |
-| Проверить российский IPv4/IPv6 напрямую и домен через CNAME | Маршруты соблюдают ту же политику, что и обычный доменный запрос |
-| Выдать разные DNS-ответы одному тестовому домену на RU и EU, включая российский IP | RU передаёт проверенный IP либо блокирует запрос; повторное разрешение не меняет назначение после проверки |
-| Отозвать одного пользователя | Все его способы входа прекращают работать, остальные пользователи сохраняют доступ |
-| Пересоздать узел с нуля | Автоматизация восстанавливает сервис без ручного изменения сервера |
+| Stop entry A with an alternative path available | Client selects the alternative with its existing subscription |
+| Stop exit A while exit B is available | Entry selects B and new requests recover |
+| Stop the only Russian entry | The cascade stops. Foreign access requires a reachable, preauthorized direct exit |
+| Stop the only foreign exit | Foreign access stops and domestic destinations retain the intended local route |
+| Resize entries 1 → 3 → 2 with one exit | The same URL delivers the new inventory and remaining nodes keep their keys and IDs |
+| Resize exits 1 → 2 → 1 | Entries apply the new inventory and active configurations drop the retired exit |
+| Apply the same inventory again | VPS count and keys remain stable |
+| Interrupt provisioning before publication | Working paths remain available and retry resumes without duplicates |
+| Bring back a client with a stale subscription after retiring its entry | Refresh works at the same URL. Until then, access depends on the cached paths |
+| Disable every foreign path | Permitted foreign traffic fails closed |
+| Make the primary subscription host unavailable before the first import | The tested fallback mechanism retrieves the subscription |
+| Return HTTP 500 or time out at the primary | Happ retrieves the working profile from the backup |
+| Return HTTP 200 with damaged JSON | Client retains the working profile. Measure whether it tries the backup |
+| Block Provider ID validation | Record which features continue working and for how long |
+| Stop both subscription endpoints | Cached profiles continue serving reachable nodes |
+| Update JSON while the tunnel runs | Record activation time and whether reconnection is necessary |
+| Publish corrupt geofiles | Clients and servers keep the last complete bundle |
+| Deliberately send a Russian domain through the client proxy | Entry uses domestic egress. Counters and the controlled test show no forwarding to the foreign tunnel |
+| Test domestic IPv4/IPv6 literals and a domain with a CNAME | All follow the same policy as ordinary domain requests |
+| Return different DNS answers in Russia and abroad, including a Russian IP | Entry passes the verified IP or blocks the request. A later lookup cannot change the destination |
+| Revoke one user | All of that user's entry paths close and other users retain access |
+| Rebuild a node from scratch | Automation restores service without manual server changes |
 
-Предлагаемые ориентиры: восстановление новых запросов через уже известный доступный резерв за 60 секунд и создание замены за 15 минут. При единственном узле соответствующей роли переключаться некуда; эти значения не задают согласованный SLA и требуют проверки.
+Pilot targets are 60 seconds for new requests to recover using a known healthy backup and 15 minutes to create a replacement. Verify these targets before agreeing to an SLA. A single node in a role has no same-role failover.
 
-## Условия перехода к эксплуатации
+## Readiness for operation
 
-- Проверить подключение на всех используемых сборках Happ; при наличии резервов проверить автоматический выбор пути.
-- Проверить первое получение подписки и обновление после отказа основного адреса.
-- Зафиксировать приемлемое поведение Provider ID или пересмотреть механизм доставки.
-- Подтвердить маршрутные проверки, включая DNS, IPv6 и отказ всех выходов.
-- Выполнить создание, замену и отзыв доступа из одного процесса автоматизации.
-- Проверить добавление и удаление узлов, сохранение пользовательской ссылки и повторный запуск без дубликатов.
-- Сверить фактический счёт с выбранным бюджетом и квотой трафика.
+- Test every Happ build in use and automatic path selection wherever backups exist.
+- Test first import and refresh after loss of the primary subscription endpoint.
+- Verify acceptable Provider ID behavior or revisit subscription delivery.
+- Verify routing, including DNS, IPv6 and loss of all exits.
+- Provision, replace nodes and revoke access through one workflow.
+- Add and retire nodes, keep the subscription URL stable and confirm retries avoid duplicates.
+- Compare the actual bill and traffic quota with the budget.
 
-Если потребуется панель, Remnawave уже предоставляет управление узлами, пользователями и шаблонами подписок. Панель не заменяет API создания VPS, клиентское переключение и проверки маршрутов; для 10 пользователей её добавление должно решать конкретную задачу обслуживания. [Возможности Remnawave](https://docs.rw/overview/comparison-of-functions/), [модель Hosts](https://docs.rw/learn-en/hosts/).
+Remnawave provides node, user and subscription template management. A panel for ten users should solve a specific operational need. VPS provisioning, client failover and route tests still require separate mechanisms. [Remnawave features](https://docs.rw/overview/comparison-of-functions/) and [Hosts model](https://docs.rw/learn-en/hosts/)

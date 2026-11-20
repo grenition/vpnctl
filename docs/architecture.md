@@ -1,167 +1,167 @@
-# Архитектура VPN и доставки подписок
+# VPN architecture and subscription delivery
 
-Сеть состоит из изменяемых групп: N российских входов и M зарубежных выходов. Минимальный состав для каскада — N = 1 и M = 1; обе группы должны расти и сокращаться независимо, без смены пользовательской ссылки.
+The network has N Russian entry nodes and M foreign exit nodes. A cascade starts with one of each. Operators can resize each group independently while users keep their subscription URLs.
 
-Статус: проект для пилота от **17 ноября 2026 года**. Основания и сравнение протоколов приведены в [обзоре](research.md).
+Pilot design, **17 November 2026**. The [research report](research.md) explains the protocol choices.
 
-## Схема сети
+## Network topology
 
 ```mermaid
 flowchart LR
     C[Happ]
-    R["RU-входы: N узлов"]
-    E["Зарубежные выходы: M узлов"]
-    RU[Российские назначения]
-    WEB[Зарубежные назначения]
-    C -->|основные пути| R
-    C -.->|если разрешён и доступен| E
+    R["N Russian entries"]
+    E["M foreign exits"]
+    RU[Russian destinations]
+    WEB[Foreign destinations]
+    C -->|primary paths| R
+    C -.->|if permitted and reachable| E
     C -->|split tunneling| RU
-    R -->|доступные выходы| E
-    R -->|выход в РФ| RU
+    R -->|available exits| E
+    R -->|local egress| RU
     E --> WEB
 ```
 
-Стрелки связывают группы, а не фиксированные пары серверов: каждый RU-вход получает список разрешённых зарубежных выходов. Обозначение EU в остальном документе означает зарубежную роль; оно не ограничивает размещение Европой.
+Each entry receives a list of permitted exits. The arrows connect groups. “EU” denotes the foreign exit role throughout this design and can include locations outside Europe.
 
-При добавлении резервов следует разделять провайдеров и ASN — автономные сети. Две торговые марки одного реселлера могут сохранять общую точку отказа.
+Choose different providers and autonomous systems (ASNs) for redundant nodes. Two brands belonging to one reseller can share a point of failure.
 
-Российский вход завершает клиентское прокси-соединение и маршрутизирует отдельные назначения. Простая переадресация зашифрованного TCP-потока не позволит этому узлу отделить российские сайты от зарубежных.
+The entry terminates the client proxy connection and routes each destination separately. Forwarding an encrypted TCP stream alone gives the entry no opportunity to select routes by site.
 
-Каскад меняет сетевой путь и точку, с которой начинается зарубежное соединение. Наличие у VPS выделенного международного L2-канала или исключения из фильтрации не предполагается.
+The cascade changes the network path and source of the foreign connection. The design assumes ordinary VPS connectivity without a dedicated international L2 circuit or a filtering exemption.
 
-На одном адресе нельзя назначить два независимых TCP-listener на порт 443 без дополнительной схемы разделения подключений. Один RU-узел может последовательно проверять REALITY и XHTTP; при наличии нескольких входов их транспорты могут различаться.
+Two independent TCP listeners on the same IP and port 443 require a connection dispatcher. A single entry can test REALITY and XHTTP in sequence. Separate entries can run different transports.
 
-Для одновременного сравнения на одной площадке нужен дополнительный IP или отдельно проверенная схема совместного использования порта. Разнесение протоколов между двумя узлами оставляет резерв другого типа; два независимых экземпляра каждого протокола потребуют дополнительных адресов или компонентов.
+Simultaneous tests at one site require a second IP or a verified port-sharing configuration. Distributing two transports across two nodes gives each a different backup transport. Two independent instances of each require additional addresses or components.
 
-## Компоненты
+## Components
 
-| Компонент | Назначение | Что происходит при отказе |
+| Component | Role | Failure behavior |
 | --- | --- | --- |
-| Happ | TUN, локальные правила, выбор доступного подключения | Другие пользователи продолжают работу |
-| N RU-входов | Аутентификация и маршрутизация, местный выход для RU | Клиент выбирает другой вход, если он есть, либо разрешённый прямой EU-путь |
-| M зарубежных выходов | Доступ к зарубежным сервисам | RU-вход выбирает другой выход, если он есть; иначе блокирует зарубежный трафик |
-| Два адреса подписки | Раздают одну версию персональных конфигураций | Клиент использует заранее полученный резерв |
-| Управляющий процесс | Генерирует конфигурации, создаёт VPS, публикует обновления | Узлы и сохранённые подписки продолжают работать |
+| Happ | TUN, local routing rules and connection selection | Other users continue working |
+| N Russian entries | Authentication, routing and domestic egress | The client selects another entry or a permitted direct foreign path if available |
+| M foreign exits | Access to foreign services | The entry selects another exit or blocks foreign traffic if none respond |
+| Two subscription endpoints | Serve the same revision of personal profiles | Clients use a previously supplied fallback |
+| Controller | Generates configurations, provisions servers and publishes updates | Existing nodes and cached subscriptions keep working |
 
-В составе 1 RU + 1 EU каждый участок имеет единственный узел. Прямой EU-путь может компенсировать отказ RU только при доступности этого пути, а отказ единственного EU останавливает зарубежный доступ.
+With one entry and one exit, each hop has a single node. A reachable, permitted direct exit can cover an entry failure. Losing the only exit stops foreign access.
 
-Раздача подписок и управление — отдельные функции; их число экземпляров не обязано совпадать с N или M. Отказ управляющего процесса не должен останавливать уже настроенные узлы, а добавление VPN-узла не должно требовать отдельного сервера подписок.
+Subscription hosting and infrastructure management scale independently of N and M. Existing nodes should survive a controller outage. Adding a VPN node should not require a new subscription host.
 
-## Изменение состава сети
+## Changing the node inventory
 
-Единый список узлов хранит постоянный идентификатор, роль, провайдера, адреса, доступные транспорты и желаемое состояние каждого узла. Автоматизация отдельно учитывает фактическую готовность: запись в списке сама по себе не делает сервер доступным.
+One inventory records each node's stable ID, role, provider, addresses, transports and desired state. The controller tracks actual readiness separately and publishes a node only after its checks pass.
 
-Генератор строит из этого списка конфигурации серверов и персональные подписки. Идентификаторы остальных узлов, пользовательские ключи и URL подписок сохраняются при добавлении или удалении соседа; номер позиции в списке не служит идентификатором.
+The generator derives server configurations and personal subscriptions from this inventory. Adding or removing a neighbor preserves other nodes' IDs, user keys and subscription URLs. A node keeps its ID when its list position changes.
 
-| Изменение | Что обновляет автоматизация | Что получает пользователь |
+| Change | Controller action | User experience |
 | --- | --- | --- |
-| RU: 1 → 3 | Подготавливает два входа, настраивает маршруты и учётные данные, проверяет их, затем публикует новые пути | Дополнительные пути по прежней ссылке после обновления и применения профиля |
-| RU: 3 → 2 | Убирает выбранный вход из новых подписок, сохраняет его на период перехода, затем удаляет | Два входа после обновления профиля |
-| EU: 1 → 2 | Подготавливает выход и добавляет его в конфигурации RU-входов; обновляет подписки, если разрешён прямой доступ | Резерв за существующим входом; новый прямой путь после обновления профиля |
-| EU: 2 → 1 | Выводит выход из выбора на всех RU-входах и из прямых клиентских путей, затем удаляет | Оставшийся выход без изменения URL |
+| RU: 1 → 3 | Prepare two entries, configure credentials and routes, verify them and publish the paths | Refresh and apply the profile to receive more paths at the same URL |
+| RU: 3 → 2 | Remove the selected entry from new subscriptions, retain it during the transition, then delete it | The refreshed profile contains two entries |
+| EU: 1 → 2 | Add the verified exit to entries and update subscriptions if direct access is permitted | The current entry gains a fallback. A refresh adds any new direct path |
+| EU: 2 → 1 | Remove the exit from every entry and direct client path before retiring it | The remaining exit works with the same subscription URL |
 
-Изменение числа узлов не меняет политику российского трафика. Пустая группа выходов означает запрет зарубежного доступа; автоматизация не должна заменять её прямым выходом из РФ.
+Changing node counts preserves domestic routing. An empty exit group blocks foreign access, including direct fallback from Russia.
 
-Удаление проходит через состояние вывода из эксплуатации: новые конфигурации уже не выбирают узел, но старые клиенты ещё могут обращаться к нему. Срок ожидания задаёт администратор; после его окончания давно не обновлявшийся клиент может потерять доступ до обновления подписки.
+Retire nodes in stages. New configurations stop selecting a draining node while cached profiles may still use it. The administrator sets a deadline. Clients that miss it may need to refresh before they regain access.
 
-Эта схема задаёт требования к будущей реализации. Выбор инструмента управления списком узлов и способа применения конфигураций остаётся открытым; [пилот](operations.md) проверяет переходы 1 → 3 → 2 и повторный запуск одной операции.
+These are design requirements. The pilot leaves inventory tooling and deployment methods open and tests 1 → 3 → 2 transitions and retries. [Pilot plan](operations.md)
 
-## Переключение подключений
+## Connection failover
 
-Пилот проверяет один профиль «Авто» со списком Xray outbounds — вариантов исходящего подключения, который генератор собирает из текущего состава сети. Один элемент даёт единственный путь; несколько элементов позволяют проверять выбор доступного входа на клиенте и доступного выхода на RU-узле.
+The pilot uses one “Auto” profile. The generator builds its Xray outbounds from the current inventory. Multiple paths let the client select an entry and the entry select an exit.
 
-Xray предоставляет HTTP-проверки observatory и стратегии `leastPing`/`leastLoad`; для них нужны наблюдения о выбранных outbounds. Если все пути недоступны, явно заданный `fallbackTag` должен вести в `blackhole`, иначе конфигурация может перейти к outbound по умолчанию. [Маршрутизация Xray](https://xtls.github.io/en/config/routing.html), [observatory](https://xtls.github.io/en/config/observatory.html).
+Xray's HTTP observatory supplies measurements for `leastPing` and `leastLoad`. Set `fallbackTag` to a `blackhole` outbound so exhausting all paths cannot select the default outbound. [Xray routing](https://xtls.github.io/en/config/routing.html) and [observatory](https://xtls.github.io/en/config/observatory.html)
 
-Смена пути обслуживает новые подключения и не переносит существующие TCP-сессии. Клиентские приложения должны переподключиться; сохранение звонка или загрузки без разрыва не входит в обещания проекта.
+Path changes affect new connections. Applications must reconnect existing TCP sessions, so a call or download can stop during failover.
 
-Проверка подключения из датацентра не заменяет проверку с телефона. Доступность конкретной сети пользователя определяет клиент, а внешние проверки помогают администратору обнаружить общую проблему.
+The client measures reachability from the user's network. Data-center probes help the operator identify a wider outage.
 
-Контрольные HTTPS-адреса входят в разрешения маршрутизации и проверяются через конкретный outbound. Иначе мониторинг может измерить прямой маршрут или объявить все туннели недоступными из-за собственного запрета.
+Allowlist the HTTPS probe destinations and route each probe through the specific outbound it tests. Otherwise it may measure a direct path or report that all tunnels failed because its own request was blocked.
 
-Чтобы переключения не меняли внешний IP на каждом небольшом колебании задержки, пилот измеряет частоту смены выхода и поведение авторизации сервисов. Подбор стратегии и её параметров входит в [испытания](operations.md).
+Measure exit changes and service login behavior to avoid switching public IPs on small latency fluctuations. The [pilot](operations.md) covers strategy and threshold selection.
 
-## Одна ссылка на подписку
+## One subscription URL per user
 
-Каждый пользователь получает постоянный адрес вида `https://sub.example.com/s/<случайный-токен>`. Генератор обновляет содержимое по этому адресу, сохраняя отдельные учётные данные пользователя на узлах.
+Each user receives a permanent URL such as `https://sub.example.com/s/<random-token>`. The generator updates its contents and maintains separate credentials for that user on the nodes.
 
-Подписка должна заранее содержать основной и резервные пути: обновление по сети может оказаться недоступным именно в момент отказа. Приложение хранит последнюю рабочую конфигурацию, а публикация не удаляет старые узлы до завершения перехода.
+Distribute primary and fallback paths ahead of time in case the update endpoint goes offline during a failure. Clients keep the last working configuration. Keep old nodes online through the transition.
 
-Happ описывает `fallback-url`, включая его передачу при первом импорте: резерв включается при HTTP 300–599 или отсутствии ответа за 9 секунд. Функция находится в разделе Advanced parameters с требованием Provider ID; сочетание параметров первого импорта нужно проверить на каждой целевой сборке. [Управление Happ](https://www.happ.su/main/dev-docs/app-management).
+Happ documents `fallback-url` for first import, HTTP 300–599 responses and a nine-second timeout. It lists this option under advanced parameters requiring Provider ID. Check the first-import behavior on every target build. [Happ app management](https://www.happ.su/main/dev-docs/app-management)
 
-Provider ID требует регистрации и ежедневного запроса приложения к Happ с HWID, хешем домена и данными ОС. Поведение при длительной недоступности этой проверки и доступные условия аккаунта нужно установить до выбора функции как обязательной зависимости. [Provider ID](https://www.happ.su/main/dev-docs/provider-id).
+Provider ID requires registration and a daily request from Happ with a hardware identifier, a domain hash and OS details. Check account conditions and extended validation outages before depending on it. [Provider ID](https://www.happ.su/main/dev-docs/provider-id)
 
-Если эта зависимость неприемлема, один собственный домен с переносом между серверами покрывает часть отказов IP. Автоматическое восстановление при блокировке самого домена тогда остаётся нерешённым требованием: его нельзя обещать без другого поддерживаемого клиентом механизма.
+Moving an owned domain between hosts can cover some IP outages if Provider ID is unsuitable. A block on the domain itself requires a different recovery mechanism that the client supports.
 
-## Формат подписки
+## Subscription format
 
-| Формат | Что даёт | Что проверить |
+| Format | Capability | What to test |
 | --- | --- | --- |
-| Список URI и профиль маршрутов | Раздачу нескольких серверов через обычную подписку | Пользовательский выбор сервера не равен автоматическому failover |
-| Полный Xray JSON | Общую маршрутизацию, DNS и балансировщик в одном профиле | Совместимость всех полей со встроенным ядром каждой сборки Happ |
+| URI list and routing profile | Distributes several servers in one subscription | Verify automatic failover separately from manual server selection |
+| Full Xray JSON | Combines routing, DNS and balancing in one profile | Check every field against each Happ build's embedded core |
 
-Для требования «выбор сервера обслуживаем мы» предлагается полный JSON. Happ передаёт его Xray напрямую и не накладывает обычные правила интерфейса, поэтому генератор должен включать split tunneling и DNS в сам конфиг. [Форматы Happ](https://www.happ.su/main/dev-docs/examples-of-links-and-parameters).
+The proposal uses full JSON for centrally managed server selection. Happ passes JSON directly to Xray, so the generator must include split tunneling and DNS in the configuration. [Happ formats](https://www.happ.su/main/dev-docs/examples-of-links-and-parameters)
 
-Обновление подписки не означает немедленного применения новой конфигурации к работающему туннелю. Пилот должен отдельно проверить загрузку, применение и переподключение, включая фон, сон устройства и смену Wi-Fi/LTE.
+A download can finish before the running tunnel applies the profile. Test download, activation and reconnection separately, including background use, sleep and Wi-Fi/mobile transitions.
 
-Happ задаёт интервал автообновления целым числом часов; ОС может отложить запуск до следующего открытия приложения. Поэтому новая подписка не заменяет резервные пути, которые уже сохранены у клиента. [Параметры обновления](https://www.happ.su/main/dev-docs/app-management).
+Happ specifies its automatic update interval in whole hours. The OS may defer updates until the next launch. Clients need fallback paths in the cached profile. [Update parameters](https://www.happ.su/main/dev-docs/app-management)
 
-## Где раздавать подписки
+## Subscription hosting
 
-| Вариант | Применение | Ограничение |
+| Option | Use | Constraint |
 | --- | --- | --- |
-| Два небольших HTTPS-сервиса | Предпочтительный вариант для полного JSON и служебных заголовков | Нужно обслуживать сертификаты и процессы |
-| Объектные хранилища разных провайдеров | Кандидат для статических файлов и зеркал геоданных | Проверить произвольные заголовки, MIME type, кэш и отсутствие листинга |
-| Страница Google Docs | Не включать в базовую схему | Требуется предсказуемый машинный ответ без страницы просмотра и авторизации |
-| Единственный зарубежный CDN | Не включать как единственную точку восстановления | Доступность CDN из РФ может отличаться от доступности origin |
+| Two small HTTPS services | Preferred for full JSON and custom headers | Maintain certificates and processes |
+| Object storage at different providers | Candidate for static files and geodata mirrors | Check custom headers, MIME type, caching and disabled listings |
+| Google Docs page | Excluded from the baseline | Clients need a predictable machine-readable response without login or a viewer page |
+| One foreign CDN | Insufficient as the only recovery endpoint | CDN and origin reachability from Russia can differ |
 
-[Yandex Object Storage](https://yandex.cloud/en/docs/storage/concepts/hosting) и [Selectel S3](https://docs.selectel.ru/en/s3/buckets/website/) подтверждают статическую раздачу. Это не подтверждает автоматически весь контракт подписки Happ; префиксы с комментариями нельзя без проверки добавлять перед JSON.
+[Yandex Object Storage](https://yandex.cloud/en/docs/storage/concepts/hosting) and [Selectel S3](https://docs.selectel.ru/en/s3/buckets/website/) support static hosting. Test Happ's full subscription contract, including whether it accepts comment prefixes before JSON.
 
-Хранить подписки на готовом облаке допустимо при принятии доверия к оператору хранилища. TLS защищает передачу, но оператор, завершающий TLS или хранящий файл, может получить содержимое и пользовательские ключи.
+An operator that terminates TLS or stores the subscription can read client keys. Using managed storage requires trusting that operator even with HTTPS delivery.
 
-Резерв использует другой домен и другую площадку; по возможности разделяются и DNS-провайдеры. Два поддомена одной зоны или две копии за одним CDN сохраняют общую точку отказа.
+Host the fallback on another domain at a separate provider. Use independent DNS providers where possible. Subdomains in the same zone or two copies behind one CDN can fail together.
 
-## Политика российского трафика
+## Domestic traffic policy
 
-«Российское назначение» в проекте означает домен из поддерживаемого списка сервисов или конечный IP из выбранной базы российских диапазонов. Принадлежность компании, доменная зона и физическая география IP могут различаться.
+A Russian destination means a domain in a maintained service list or a final IP in the selected Russian network ranges. Company ownership, DNS suffix and physical IP location can differ.
 
-Предлагается начать со строгой политики: зарубежный выход разрешается только утверждённым назначениям, а неизвестные назначения идут напрямую в РФ либо блокируются. Это снижает риск пропустить неизвестный российский сервис за рубеж, но требует дополнять разрешения для новых зарубежных сервисов.
+The proposed strict policy permits foreign egress for approved destinations only. Unknown destinations use domestic egress or are blocked. This reduces unintended foreign routing and requires maintaining the foreign allowlist.
 
-| Приоритет | Назначение | Happ | RU-вход | EU-выход |
+| Priority | Destination | Happ | Russian entry | Foreign exit |
 | --- | --- | --- | --- | --- |
-| 1 | Служебные соединения туннеля и управления | Отдельные точные исключения | Точные исключения к выходам | Ответы на установленные служебные соединения |
-| 2 | Локальные адреса и metadata облака | Только разрешённая локальная сеть напрямую | Запрет клиентского доступа | Запрет клиентского доступа |
-| 3 | Российские домены или российские конечные IP | Напрямую | Выход через РФ | Запрет |
-| 4 | Явно разрешённые зарубежные назначения | Через выбранный туннель | Через доступный EU-выход | Наружу после проверки итогового адреса |
-| 5 | Остальные назначения | Напрямую либо запрет согласно профилю | Выход через РФ либо запрет | Запрет |
+| 1 | Tunnel and management connections | Narrow service exceptions | Exact exceptions for exits | Replies to established service connections |
+| 2 | Local networks and cloud metadata | Direct only for explicitly allowed LANs | Deny client access | Deny client access |
+| 3 | Russian domain or final IP | Direct | Domestic egress | Deny |
+| 4 | Explicitly allowed foreign destination | Use selected tunnel | Forward through an available exit | Allow after checking the final address |
+| 5 | Other destinations | Direct or block according to profile | Domestic egress or block | Deny |
 
-Правило российского адреса имеет приоритет над зарубежным разрешением. Конфликт доменных списков должен останавливать публикацию до разбора исключения; совпадение с общей категорией вроде `*.ru` не устанавливает принадлежность сервиса.
+Russian IP ranges take precedence over foreign permissions. Stop publication on conflicting domain lists until someone resolves the exception. A suffix such as `*.ru` alone cannot establish service ownership.
 
-На RU-входе решение принимается до зарубежного туннеля, а на EU-выходе повторная проверка не выпускает пропущенный RU-трафик наружу. Проверка на EU — страховка: сама доставка запроса туда уже нарушает строгое требование «не передавать в зарубежный ДЦ».
+Classify traffic before sending it from the entry to the exit. The exit checks the result again. An exit-side block still means the request reached the foreign data center.
 
-Firewall RU-узла видит внешний адрес зарубежного туннеля и не может фильтровать скрытые внутри назначения. Поэтому правила прокси проверяют домены и разрешённые адреса до инкапсуляции, а firewall EU проверяет фактические адреса исходящих соединений.
+The entry firewall sees the tunnel's outer destination. Proxy rules must check domains and resolved IPs before encapsulation. The exit firewall checks the actual outbound addresses.
 
-DNS следует той же политике: запросы российских имён используют путь в РФ, запросы разрешённых зарубежных имён — зарубежный путь. Генератор учитывает A/AAAA, CNAME и IPv6; отсутствие поддержки IPv6 требует его блокировки внутри туннеля вместо обхода правил.
+Route domestic DNS domestically and permitted foreign DNS through the foreign path. Account for A, AAAA, CNAME and IPv6. Block unsupported IPv6 inside the tunnel to prevent unintended routing.
 
-DNS-разрешение внутри routing Xray не меняет адрес назначения запроса. Если RU-узел проверяет один IP, а EU-узел повторно разрешает переданный домен, результат может отличаться; строгий режим требует передачи уже проверенного конечного IP или запрета запроса до проверки такого механизма. [Поведение domainStrategy](https://xtls.github.io/en/config/routing.html).
+Xray routing lookups preserve the original request destination. If the exit resolves the domain again, it can choose a different IP. Strict routing needs the entry to pass the validated final IP or to block the request until that behavior is verified. [Xray domainStrategy](https://xtls.github.io/en/config/routing.html)
 
-Одна настройка `IPIfNonMatch` не гарантирует приоритет российских IP: совпавшее раньше доменное правило может завершить выбор без DNS-проверки. Пилот проверяет порядок правил и разрешение адреса до разрешающего зарубежного правила; обычной установки GeoIP для этого недостаточно.
+An earlier domain match can bypass DNS checks with `IPIfNonMatch`. The pilot verifies rule order and address resolution before allowing foreign egress. Loading GeoIP alone does not enforce this priority.
 
-Ни GeoIP, ни анализ SNI не дают абсолютного определения принадлежности всех сервисов. Граница обещания — соблюдение выбранных списков и разрешений; ECH, общие CDN и смена адресов требуют отдельных проверок.
+The policy enforces the selected lists and permissions. GeoIP and SNI cannot classify every service. Test ECH, shared CDNs and address changes separately.
 
-## Обновление правил
+## Updating routing rules
 
-Базы [runetfreedom](https://github.com/runetfreedom/russia-v2ray-rules-dat) содержат категории заблокированных ресурсов и домены, доступные только из РФ. Категория [category-ru](https://github.com/v2fly/domain-list-community/blob/master/data/category-ru) шире доменной зоны и включает списки компаний; `ru-blocked` нельзя использовать как список российских назначений.
+[runetfreedom](https://github.com/runetfreedom/russia-v2ray-rules-dat) supplies categories for blocked resources and domains available only from Russia. [category-ru](https://github.com/v2fly/domain-list-community/blob/master/data/category-ru) includes company lists beyond the national DNS suffix. The `ru-blocked` list describes restrictions and is unsuitable as a domestic destination list.
 
-Процесс обновления проверяет наличие нужных категорий, собирает конфигурацию, выполняет маршрутные проверки и только затем публикует версию. Клиент и серверы получают согласованный комплект; генератор сохраняет предыдущий комплект для отката.
+Validate required categories, build the configuration and test routes before publishing. Deliver matching assets to clients and servers and retain the previous bundle for rollback.
 
-Happ описывает обновление геофайлов с недельным ограничением и полем `LastUpdated`, но формулирует взаимодействие этих условий неполно. Частоту обновлений upstream нельзя приравнивать к частоте применения на телефоне; это отдельный тест пилота. [Маршрутизация Happ](https://www.happ.su/main/dev-docs/routing).
+Happ describes a weekly geofile update limit and a `LastUpdated` field. Test their interaction on devices to establish when a phone actually applies an upstream update. [Happ routing](https://www.happ.su/main/dev-docs/routing)
 
-## Учётные данные и доверие
+## Credentials and trust
 
-- Выдавать каждому пользователю отдельный токен подписки и ключи доступа; при утечке отзывать оба.
-- Хранить административные ключи отдельно от клиентских подписок и репозитория.
-- Не сохранять полный URL с токеном в access-логах, аналитике или сообщениях диагностики.
-- Не открывать API управления Xray и панель в общий интернет без ограничений доступа.
-- Не считать скрытую или зашифрованную ссылку заменой аутентификации и отзыва ключей.
+- Issue a separate subscription token and access keys per user. Revoke both after a leak.
+- Store administrative keys separately from subscriptions and the repository.
+- Omit subscription URLs containing tokens from access logs, analytics and diagnostic messages.
+- Restrict public access to Xray's management API and any administrative panel.
+- Authenticate clients and support key revocation even when using hidden or encrypted links.
 
-RU-узел, который маршрутизирует назначения, получает сведения об этих назначениях; HTTPS содержимого остаётся зашифрованным между приложением и сайтом. Собственный VPS сохраняет доверие к клиенту, оператору виртуализации и выбранным DNS/облачным сервисам.
+An entry that routes by destination sees destination metadata. HTTPS content remains encrypted between the application and the site. Self-hosting still requires trusting the client, virtualization operator, DNS services and cloud providers.

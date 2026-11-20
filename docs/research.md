@@ -1,93 +1,93 @@
-# Собственный VPN для 10 пользователей
+# Self-hosted VPN for ten users
 
-Минимальный вариант для старта — один узел в РФ и один за рубежом, с одной персональной подпиской Happ. Архитектура должна позволять независимо менять число входов и выходов; Xray и два варианта TCP-подключения остаются кандидатами для проверки.
+Start with one Russian entry, one foreign exit and one personal Happ subscription per user. Entry and exit counts must scale independently. Xray and two TCP transport options are candidates for testing.
 
-Дата проверки источников: **17 ноября 2026 года**. Документы описывают проект; сетевые испытания и развёртывание ещё не проводились.
+Source review, **17 November 2026**. This report records the design before deployment or network tests.
 
-## Навигация
+## Reading guide
 
-| Документ | Что содержит |
+| Document | Contents |
 | --- | --- |
-| Этот обзор | Выводы исследования, сравнение протоколов, исправления предыдущих рекомендаций |
-| [Архитектура](architecture.md) | Схема сети, подписки, переключение подключений, российские маршруты |
-| [Эксплуатация и пилот](operations.md) | Выбор провайдеров, бюджет, замена узлов, критерии испытаний |
-| [Источники](sources.md) | Датированные обсуждения, документация и ограничения доказательств |
+| This report | Research conclusions, protocol comparison and revisions to earlier recommendations |
+| [Architecture](architecture.md) | Topology, subscriptions, failover and domestic routes |
+| [Operations and pilot](operations.md) | Providers, budget, node replacement and test criteria |
+| [Sources](sources.md) | Dated discussions, documentation and limits of the evidence |
 
-## Требования
+## Requirements
 
-- До 10 пользователей, без покупки готового VPN-сервиса.
-- Домашние и мобильные операторы могут различаться; привязки к одному оператору нет.
-- Пользователь импортирует одну ссылку в Happ, администратор меняет серверы и конфигурации.
-- Подписки обновляются независимо от работоспособности отдельного VPN-узла.
-- Российские назначения выходят через клиентское подключение или узел в РФ, без зарубежного выхода.
-- Автоматизация создаёт и заменяет узлы без ручной настройки по SSH.
-- Число RU-входов и зарубежных выходов меняется независимо: например, 1 → 3 → 2 входа при одном выходе, без смены ссылки пользователя.
-- Бот и интерфейс управления пользователями остаются дополнительными компонентами.
+- Support up to ten users with self-hosted servers.
+- Support different residential and mobile carriers.
+- Give each user one Happ import URL. Let the administrator change servers and configurations.
+- Subscription updates should survive the failure of an individual VPN node.
+- Reach Russian destinations from the client or a Russian entry and keep them off the foreign exit.
+- Automate node provisioning and replacement without manual SSH configuration.
+- Resize entries and exits independently, for example from one to three entries and back to two with one exit and stable subscription URLs.
+- Treat a bot and a user management interface as optional.
 
-Бюджет и перечень клиентских ОС пока не определены. Указанные далее расходы и сроки восстановления задают параметры пилота, а не согласованные обязательства.
+The budget and client operating systems were still open at review time. The following costs and recovery times are pilot parameters.
 
-## Что подтверждают свежие обсуждения
+## What the field reports establish
 
-| Дата публикации | Источник и наблюдение | Следствие для проекта |
+| Publication date | Source and observation | Design implication |
 | --- | --- | --- |
-| 15 ноября 2026 | [net4people](https://github.com/net4people/bbs/issues/671#issuecomment-6893004368): автор описывает обрыв TLS к проверенным адресам Hetzner и Scaleway с линии ER-Telecom в Татарстане; другие проверенные хостинги отвечают | Проверять конкретный адрес, путь и передачу данных; не выбирать провайдера только по стране |
-| 14 ноября 2026 | [Xray issue 7405](https://github.com/XTLS/Xray-core/issues/7405): оператор сообщает об отказах некоторых TLS fingerprints | Фиксировать версии и fingerprint в каждом результате испытаний |
-| 9 ноября 2026 | [Xray 26.11.9](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9): разработчики обновляют fingerprint Chrome и публикуют XDRIVE | Учитывать возможности встроенного клиентского ядра, а не только сервера |
-| 8 ноября 2026 | [net4people](https://github.com/net4people/bbs/issues/671#issuecomment-6720612072): участник сообщает о восстановлении доступа к серверам и SSH | Не пересоздавать всю инфраструктуру после единичного таймаута |
-| 6 ноября 2026 | [Happ Desktop 4.8.1](https://github.com/Happ-proxy/happ-desktop/releases/tag/4.8.1): релиз включает Xray 26.10.31 и исправления DNS/IPv6 в Linux TUN | Проверять точную сборку клиента и режим TUN |
+| 15 November 2026 | A [net4people participant](https://github.com/net4people/bbs/issues/671#issuecomment-6893004368) reported incomplete TLS handshakes to tested Hetzner and Scaleway addresses on an ER-Telecom line in Tatarstan. Other hosts responded | Test the actual IP, path and data transfer before selecting a provider |
+| 14 November 2026 | An operator reported failures with some TLS fingerprints in [Xray issue 7405](https://github.com/XTLS/Xray-core/issues/7405) | Record versions and fingerprints with each result |
+| 9 November 2026 | The [Xray 26.11.9 release](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9) updated the Chrome fingerprint and introduced XDRIVE | Verify capabilities of the client's embedded core |
+| 8 November 2026 | A [net4people participant](https://github.com/net4people/bbs/issues/671#issuecomment-6720612072) reported restored server and SSH access | Investigate a single timeout before reprovisioning infrastructure |
+| 6 November 2026 | [Happ Desktop 4.8.1](https://github.com/Happ-proxy/happ-desktop/releases/tag/4.8.1) shipped Xray 26.10.31 and Linux TUN DNS/IPv6 fixes | Test the exact client build and TUN mode |
 
-Это наблюдения участников и сведения разработчиков, а не репрезентативное измерение всех российских сетей. Они не устанавливают причину московского сбоя 17 ноября и не доказывают блокировку всех подсетей датацентров.
+These reports describe individual networks and developer releases. They leave the cause of the 17 November Moscow outage and the extent of data-center subnet blocking unresolved.
 
-В [обсуждении МТС](https://github.com/net4people/bbs/issues/650) автор отдельно ограничивает данные тремя тестировщиками и не подтверждает обход активного белого списка через Yandex Cloud. Поэтому российский IP и название крупного облака не дают оснований обещать работу при белых списках.
+The [MTS discussion](https://github.com/net4people/bbs/issues/650) covers three testers. The author could not confirm access through Yandex Cloud with an active allowlist. A Russian IP or a well-known cloud brand alone cannot establish reachability in that setting.
 
-## Как различать отказы
+## Diagnosing failures
 
-| Симптом | Возможные причины | Проверка перед заменой узла |
+| Symptom | Possible causes | Check before replacing a node |
 | --- | --- | --- |
-| Не устанавливается TCP к адресу | Маршрут, фильтрация IP/порта, firewall, выключенный сервер | Тот же адрес и порт из другой сети; состояние сервера через консоль провайдера |
-| TCP отвечает, TLS не завершается | SNI, fingerprint, несовместимые версии, TLS-конфигурация, DPI | Контрольный HTTPS-сервис, журнал handshake, сравнение версий |
-| Маленький ответ проходит, загрузка зависает | Ограничение объёма/длительности, потери, MTU, ошибка тестового ресурса | Несколько размеров файла и два независимых контрольных ресурса |
-| Работает через Wi-Fi, не работает через LTE | Разные пути и фильтры, особенности клиента или режима TUN | Одна конфигурация на одном устройстве в обеих сетях |
-| Не открываются и контрольные обычные сайты | Общий сбой или отключение доступа | Проверить базовую связность до диагностики протокола |
+| TCP connection fails | Routing, IP/port filtering, firewall or stopped server | Test the same IP and port from another network. Inspect the provider console |
+| TCP connects but TLS stalls | SNI, fingerprint, version mismatch, TLS configuration or DPI | Compare a control HTTPS service, handshake logs and versions |
+| Small responses work but transfers stall | Size or duration limits, loss, MTU or a faulty test endpoint | Try several file sizes and two independent control endpoints |
+| Works on Wi-Fi but fails on LTE | Different routes or filters, client behavior or TUN mode | Test the same configuration and device on both networks |
+| Ordinary control sites also fail | General outage or loss of connectivity | Check basic connectivity first |
 
-При полной недоступности адреса смена транспорта на том же адресе не создаст новый сетевой путь. При ошибке конфигурации смена IP может лишь перенести неисправность.
+Changing transport at an unreachable address leaves the same network path. Changing IPs while keeping a configuration fault moves the fault to the new server.
 
-## Протоколы и транспорты
+## Protocols and transports
 
-VLESS задаёт прокси-протокол, XHTTP или RAW задают транспорт, TLS или REALITY защищают соединение. Поэтому «VLESS работает» не описывает ни конкретную конфигурацию, ни её доступность.
+VLESS specifies the proxy protocol, XHTTP or RAW the transport, and TLS or REALITY the connection security. Record all three when comparing results.
 
-| Вариант | Роль в пилоте | Ограничение |
+| Option | Pilot role | Constraint |
 | --- | --- | --- |
-| VLESS + RAW/TCP + REALITY + Vision | Первый базовый вариант на TCP/443 | Проверять совместимость клиента, сервера, fingerprint и REALITY target |
-| VLESS + XHTTP + TLS | Второй базовый вариант на TCP/443 | Требует домена и сертификата; выбор режима XHTTP влияет на совместимость и нагрузку |
-| Hysteria2 | Дополнительный UDP-путь | Не считать резервом при полном запрете UDP; отдельно проверять включение в общий JSON-профиль |
-| AmneziaWG 3.1 | Отдельный эксперимент | Не подтверждён импорт и управление этим вариантом через целевую подписку Happ |
-| XHTTP через CDN | Возможный третий путь | Зависит от доступности CDN, условий проксирования и тарификации трафика |
-| WireGuard или OpenVPN без дополнительной маскировки | Внутренний канал, если конкретная сеть его пропускает | Не выбирать единственным клиентским входом |
-| XDRIVE | Наблюдать за развитием, не включать в первую версию | Публичное тестирование, зависимость от облачного backend и версий клиента |
+| VLESS + RAW/TCP + REALITY + Vision | First baseline over TCP/443 | Check the client, server, fingerprint and REALITY target together |
+| VLESS + XHTTP + TLS | Second baseline over TCP/443 | Requires a domain and certificate. XHTTP mode affects compatibility and load |
+| Hysteria2 | Optional UDP path | Cannot provide fallback when all UDP is blocked. Test inclusion in the shared JSON profile |
+| AmneziaWG 3.1 | Separate experiment | Import and management through the target Happ subscription still require verification |
+| XHTTP through a CDN | Possible third path | Depends on CDN reachability, proxy terms and traffic charges |
+| WireGuard or OpenVPN without additional obfuscation | Internal link where the network carries it | Avoid relying on it as the only client entry |
+| XDRIVE | Monitor after the initial version | Public testing, cloud backend and client version dependencies |
 
-Разработчики Xray [рекомендуют XHTTP вместо gRPC](https://xtls.github.io/en/config/transports/grpc.html), но эта рекомендация не доказывает превосходство XHTTP над REALITY в российских сетях. В пилоте оба TCP-варианта получают одинаковые проверки; основным станет вариант с меньшей долей отказов.
+Xray developers [recommend XHTTP for gRPC users](https://xtls.github.io/en/config/transports/grpc.html). This does not establish how it compares with REALITY on Russian networks. Test both TCP options on the same paths and prefer the one with fewer failures.
 
-Happ [документирует Hysteria2](https://www.happ.su/main/faq/hysteria2), а Hysteria различает блокировку QUIC и запрет UDP целиком. Экспериментальная обфускация Gecko в upstream Hysteria не означает её поддержку в Happ, где документация указывает Salamander. [Настройки Hysteria](https://v2.hysteria.network/docs/advanced/Full-Client-Config/).
+Happ [documents Hysteria2](https://www.happ.su/main/faq/hysteria2). Hysteria distinguishes QUIC restrictions from complete UDP blocking. Happ documents Salamander. Verify Gecko support separately from experimental upstream availability. [Hysteria settings](https://v2.hysteria.network/docs/advanced/Full-Client-Config/)
 
-В [анонсе XDRIVE от 9 ноября](https://github.com/XTLS/Xray-core/pull/7352) разработчик указывает публичное тестирование Google Drive backend, одинаковые версии клиента и сервера и возможность несовместимых изменений. Проверенный Happ Desktop содержит более старое ядро, поэтому XDRIVE не решает требование «одна ссылка в Happ» без дополнительной проверки клиента.
+The [9 November XDRIVE announcement](https://github.com/XTLS/Xray-core/pull/7352) described a Google Drive backend under public testing, matching client/server versions and possible incompatible changes. The reviewed Happ Desktop used an older core. Verify compatibility before including XDRIVE in a one-link subscription.
 
-## Что изменилось после перепроверки
+## Revisions after the source review
 
-| Предыдущая рекомендация | Уточнение |
+| Earlier recommendation | Revised assessment |
 | --- | --- |
-| Назначить XHTTP основным сразу | Сравнить XHTTP и REALITY на одинаковых путях; сравнительных замеров у нас нет |
-| Просто добавить резервный URL подписки | Happ помещает эту функцию в раздел с требованием Provider ID; нужно проверить зависимость на целевых клиентах |
-| Автоматически переносить функции Xray в Happ | У клиента собственная версия ядра; новый сервер не обновляет приложение |
-| Достаточно актуальной базы GeoIP | Нужно проверять DNS, домены, итоговые IP, IPv6 и конфликтующие правила |
-| Статика в S3 полностью заменяет сервер подписки | Полный JSON и служебные HTTP-заголовки требуют проверки конкретного хранилища или HTTP-обёртки |
-| Четыре узла точно укладываются в 2–4 тысячи рублей | Это диапазон планирования; нужна корзина с IPv4, трафиком, налогами и расходами на замену |
-| Hetzner CX23 стоит €5,49 | Прежняя страница цены при повторном открытии вернула 404; сумма исключена из подтверждённых тарифов |
+| Make XHTTP the primary immediately | Compare XHTTP and REALITY on identical paths first. No comparative measurements were available |
+| Add a fallback subscription URL | Happ lists this under Provider ID. Verify the dependency on target clients |
+| Assume Happ supports new Xray features | Check the core bundled with the client. Upgrading the server leaves the app on its own version |
+| Rely on current GeoIP data | Check DNS, domains, final IPs, IPv6 and rule conflicts |
+| Use S3 as a complete subscription server | Test full JSON delivery and HTTP headers with the selected storage service or an HTTP wrapper |
+| Budget RUB 2,000–4,000 for four nodes | Use that range for planning. Price IPv4, traffic, taxes and replacement overlap |
+| Price Hetzner CX23 at EUR 5.49 | The earlier price source returned 404. Exclude that price from verified rates |
 
-## Размер сети и первый этап
+## Initial network size
 
-Начать можно с двух узлов: одного RU-входа и одного зарубежного выхода. Этот состав позволяет проверить каскад, маршруты и подписку, но не обеспечивает резервирование каждого участка.
+One domestic entry and one foreign exit can test the cascade, routing and subscription. Neither hop has redundancy at that size.
 
-Добавление второго, третьего или последующих узлов зависит от измерений, нагрузки и бюджета; фиксированного конечного состава нет. Удаление узла должно проходить через обновление зависимых конфигураций и период перехода клиентов, а не требовать новой ссылки.
+Add nodes according to measurements, load and budget. Retire a node by updating its dependents and allowing time for client migration while keeping the same subscription URL.
 
-[Архитектура](architecture.md) задаёт требования к изменению состава сети, а [план пилота](operations.md) — варианты проверок. Сроки, провайдеры и конкретные механизмы остаются предложениями до испытаний.
+The [architecture](architecture.md) defines the resizing requirements. The [pilot plan](operations.md) describes tests. Providers, timings and mechanisms remain proposals until tested.

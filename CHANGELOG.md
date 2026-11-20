@@ -1,23 +1,21 @@
-# История изменений vpnctl
+# Changelog
 
-Даты обозначают день подготовки версии. Пакеты, опубликованные для скачивания, доступны в [GitHub Releases](https://github.com/grenition/self-managed-vpn/releases).
+See [GitHub Releases](https://github.com/grenition/self-managed-vpn/releases) for published packages. Dates for versions 0.1.0 and 0.1.1 record when the local builds were prepared.
 
-## В разработке
+## v0.1.1 (2026-11-20)
 
-## [0.1.1] - 2026-11-20
+### Fixes
 
-### Исправлено
+- The entry handles ordinary UDP and TCP DNS requests on port 53 to the resolver addresses advertised in Happ subscriptions. It resolves IPv4 through the configured DNS-over-HTTPS servers using the network's routing policy, reducing lookup latency on the WebSocket profile.
+- With IPv6 blocked, the DNS handler returns a successful empty response to AAAA queries for permitted domains so clients can proceed with IPv4.
 
-- Входной сервер обрабатывает обычные DNS-запросы Happ к адресам DNS из подписки по UDP и TCP на порту 53. Для IPv4 он использует настроенные DNS-over-HTTPS серверы и выбирает маршрут по правилам сети. Это сокращает задержку при открытии новых сайтов через профиль WebSocket.
-- При блокировке IPv6 обработчик DNS возвращает пустой успешный ответ на запрос AAAA для разрешённого домена. Клиент может сразу использовать IPv4.
+### Upgrade
 
-### Обновление
+Install CLI 0.1.1 on the management computer, run `vpnctl apply` from the existing network directory, then verify egress with `vpnctl check`. Restarting Xray to activate a changed configuration may interrupt connections. Happ users can keep their profiles and subscription URLs.
 
-Установите CLI 0.1.1 на управляющем компьютере и выполните `vpnctl apply` в каталоге действующей сети. При смене конфигурации Xray перезапустится и может прервать активные соединения. Проверьте маршруты командой `vpnctl check`. Пользователи Happ сохраняют прежний профиль и ссылку подписки.
+## v0.1.0 (2026-11-20)
 
-## [0.1.0] - 2026-11-20
+### Features
 
-### Добавлено
-
-- Настройка каскада из двух серверов Ubuntu через `network.toml` и `vpnctl apply`. В стандартной конфигурации российский трафик выходит через входной сервер, остальной публичный IPv4-трафик — через выходной.
-- HTTPS-подписки для Happ с отдельными ссылками доступа. Команда `vpnctl check` проверяет доступ по SSH, состояние службы и фактический выход трафика.
+- Configure a cascade of two Ubuntu servers with `network.toml` and `vpnctl apply`. The default routes Russian destinations through the entry and other public IPv4 traffic through the exit.
+- Issue individual HTTPS subscriptions for Happ. Check SSH connectivity, VPN service status and observed egress with `vpnctl check`.
