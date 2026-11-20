@@ -7,10 +7,20 @@ After completing each OpenSpec task and passing its required checks, mark the ta
 - Exercise changes through the public CLI or the generated configuration that the service actually loads. Add a regression test for a bug when the existing suite would miss it.
 - Check upgrades against existing TOML files, saved state and issued subscriptions. For changes to activation or persistence, also verify a retry after failure and recovery of the previous working configuration.
 - Use synthetic addresses and credentials in fixtures and documentation. Keep private keys, access URLs, deployment state and user-specific paths out of Git and CI logs.
-- Update the relevant user instructions when a command, default or upgrade step changes. Record user-visible changes under `В разработке` in `CHANGELOG.md` in the same change. Include who needs to act, the command to run, and any expected interruption or migration.
+- Update the relevant user instructions when a command, default or upgrade step changes. Describe the operator action, migration and expected interruption.
+- Write documentation, CLI messages, tests, examples and commit messages in English. Leave the existing OpenSpec material in place until its separate review.
 
-# Preparing a CLI release
+# Commit messages and releases
 
-1. Group the pending changelog entries under `## [X.Y.Z] - YYYY-MM-DD` and keep the pending section for the next change. Use a patch version for compatible fixes. Keep `pyproject.toml`, `src/vpnctl/__init__.py`, `uv.lock` and versioned installation examples in sync.
-2. Run `uv sync --locked` and `uv run --locked python -m unittest discover -s tests`. For Xray changes, set `VPNCTL_XRAY` to the absolute path of the project's pinned executable so the engine checks run. Build the wheel and source archive with `uv build` and verify the installed wheel outside the checkout.
-3. Use the matching changelog entry for the GitHub Release notes and `vX.Y.Z` for the tag. A local build is ready for testing. Report the release as published after the release workflow attaches the wheel and source archive. Obtain explicit user authorization before pushing or publishing.
+Use Conventional Commits for new commits and squash-merge titles: `type(scope): imperative summary`. The scope is optional. Describe user impact and upgrade steps in the body. For an OpenSpec task, keep the required change name and task ID in the subject or body.
+
+- `fix(dns): return an empty answer for blocked IPv6` produces a patch release. Commitizen also treats `perf` and `refactor` as patch changes.
+- `feat(cli): add a subscription status command` produces a minor release.
+- A `!` before the colon or a `BREAKING CHANGE:` footer produces a major release. Include migration instructions.
+- Use `docs`, `test`, `build`, `ci`, `style` or `chore` for maintenance. These changes alone do not trigger a release.
+
+Check a branch with `uv run --locked cz check --rev-range origin/master..HEAD`. Run `uv run --locked python -m unittest discover -s tests`, setting `VPNCTL_XRAY` to the absolute path of the pinned engine for Xray coverage.
+
+After checks pass on `master`, GitHub Actions uses the highest applicable increment since the previous version. Commitizen updates package metadata, the lockfile, the CLI version and the changelog. The workflow builds and installs the wheel, pushes the version commit and tag together, and publishes the wheel and source archive to GitHub Releases. The first automated increment starts at the existing 0.1.1 build. Use the workflow's manual rerun on master to retry a failed publication. Release automation requires the Actions token to write repository contents and the branch and tag rules to permit that push.
+
+Leave version bumps, tags and release notes to automation. Obtain user authorization before pushing local commits. Pushing a release-triggering change to master also authorizes the configured release workflow.

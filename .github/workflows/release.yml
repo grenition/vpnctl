@@ -1,53 +1,99 @@
-name: Release CLI package
+name: Verify and release
 
 on:
-  release:
-    types: [published]
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  package:
+  verify:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
-      - name: Build source archive and wheel
-        run: |
-          python -m pip install build
-          python -m build
-      - name: Check the packaged CLI
-        working-directory: ${{ runner.temp }}
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --python 3.13
+      - name: Check new commit messages
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          python -m pip install "$GITHUB_WORKSPACE"/dist/*.whl
-          python - <<'PY'
-          from importlib.metadata import version
-          import os
-          from pathlib import Path
-          import re
-          import subprocess
+          base=${PR_BASE:-$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD 2>/dev/null || echo cbfb84e337875ba052fad91bcc1f56b3e4921f14)}
+          if [ "$(git rev-list --count "$base..HEAD")" -gt 0 ]; then
+            uv run --locked cz check --rev-range "$base..HEAD"
+            git log --format=%B "$base..HEAD" > "$RUNNER_TEMP/commit-messages"
+            if grep -P '\p{Cyrillic}' "$RUNNER_TEMP/commit-messages"; then
+              echo 'Write commit messages in English.'
+              exit 1
+            fi
+          fi
+      - name: Check repository language outside the deferred OpenSpec changes
+        run: |
+          status=0
+          git grep -IlP '\p{Cyrillic}' -- . ':(exclude)openspec/**' || status=$?
+          test "$status" -eq 1
+      - name: Run tests against the pinned Xray engine
+        run: |
+          engine=$(uv run --locked python -c 'import os; from pathlib import Path; from vpnctl.resources import ensure_engine; print(ensure_engine(Path(os.environ["RUNNER_TEMP"])))')
+          VPNCTL_XRAY="$engine" uv run --locked python -m unittest discover -s tests
 
-          package_version = version("vpnctl")
-          if os.environ["RELEASE_TAG"] != f"v{package_version}":
-              raise SystemExit("Release tag must match the installed wheel version (vX.Y.Z)")
-          if subprocess.check_output(["vpnctl", "--version"], text=True).strip() != f"vpnctl {package_version}":
-              raise SystemExit("CLI and wheel versions differ")
-          changelog = (Path(os.environ["GITHUB_WORKSPACE"]) / "CHANGELOG.md").read_text(encoding="utf-8")
-          heading = rf"^## \[{re.escape(package_version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$"
-          if len(re.findall(heading, changelog, re.MULTILINE)) != 1:
-              raise SystemExit("Expected one dated changelog entry for the release version")
-          PY
-          vpnctl access url --help
-          python -c "from vpnctl.network import two_hop, parse_network; from vpnctl.resources import PLAYBOOKS; assert (PLAYBOOKS / 'subscription-tls.yml').is_file(); parse_network(two_hop({'entry': {'address': '192.0.2.10'}, 'exit': {'address': '198.51.100.20'}}))"
-      - name: Attach packages to this release
+  release:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    concurrency: vpnctl-master-release
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --python 3.13
+      - name: Derive version, changelog and tag from commit history
+        id: release
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          uv run --locked python .github/scripts/prepare_release.py
+      - name: Build and smoke-test the distribution
+        if: steps.release.outputs.tag != ''
         env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          uv lock --check
+          uv build
+          uv venv --python 3.13 "$RUNNER_TEMP/smoke"
+          uv pip install --python "$RUNNER_TEMP/smoke/bin/python" dist/*.whl
+          cd "$RUNNER_TEMP"
+          test "v$("$RUNNER_TEMP/smoke/bin/vpnctl" --version | cut -d' ' -f2)" = "$RELEASE_TAG"
+          "$RUNNER_TEMP/smoke/bin/vpnctl" access url --help
+          "$RUNNER_TEMP/smoke/bin/python" -c "from vpnctl.network import two_hop, parse_network; from vpnctl.resources import PLAYBOOKS; assert (PLAYBOOKS / 'subscription-tls.yml').is_file(); parse_network(two_hop({'entry': {'address': '192.0.2.10'}, 'exit': {'address': '198.51.100.20'}}))"
+      - name: Publish tag, release notes and packages
+        if: steps.release.outputs.tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" dist/*.whl dist/*.tar.gz --clobber
+        run: |
+          notes="$RUNNER_TEMP/release-notes.md"
+          awk -v tag="$RELEASE_TAG" '/^## / { if (active) exit; active=($2 == tag); next } active {print}' CHANGELOG.md > "$notes"
+          grep -q '[[:alnum:]]' "$notes"
+          remote=$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG")
+          if [ -z "$remote" ]; then
+            git push --atomic origin HEAD:refs/heads/master "refs/tags/$RELEASE_TAG"
+          else
+            test "${remote%%[[:space:]]*}" = "$(git rev-parse "refs/tags/$RELEASE_TAG")"
+          fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/*.whl dist/*.tar.gz --clobber
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file "$notes" dist/*.whl dist/*.tar.gz
+          fi
