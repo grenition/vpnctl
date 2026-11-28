@@ -4,9 +4,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from vpnctl.bundles import digest
 from vpnctl.network import ConfigError, Publication, parse_network
 from vpnctl.node_runtime import ActivationError, write_json
-from vpnctl.publication import save_publication
+from vpnctl.publication import nginx_config, save_publication
 from vpnctl.publication_runtime import Publisher, check_response
 from test_network import topology
 
@@ -84,6 +85,33 @@ class PublicationTests(unittest.TestCase):
         self.assertTrue(self.publisher.activate(release_id)['success'])
         self.assertFalse(self.publisher.activate(release_id)['changed'])
         self.assertEqual(self.service.reloads, 1)
+
+    def test_websocket_capacity_upgrade_preserves_existing_subscriptions_and_rollback(self):
+        self.hosting = Publication('entry-1', 'http://192.0.2.1:18444/subscriptions', websocket_port=10443)
+        current, directory, manifest = self.release('first')
+        config = (directory / 'nginx.conf').read_bytes()
+        self.assertIn(b'worker_connections 4096;', config)
+        self.assertIn(b'worker_rlimit_nofile 8192;', config)
+
+        # Releases created before the proxy configuration was part of the identity.
+        descriptor = manifest['descriptor'].copy()
+        descriptor.pop('nginx_sha256')
+        previous = digest(descriptor)
+        old_dir = directory.parent / previous
+        old_dir.mkdir(mode=0o700)
+        body = directory / (CREDENTIAL + '.json')
+        (old_dir / body.name).write_bytes(body.read_bytes())
+        old_config = nginx_config(self.hosting, previous, descriptor['profiles']).replace(
+            b'worker_connections 4096;', b'worker_connections 128;')
+        (old_dir / 'nginx.conf').write_bytes(old_config)
+        write_json(old_dir / 'manifest.json', dict(manifest, descriptor=descriptor, files={
+            **manifest['files'], 'nginx.conf': hashlib.sha256(old_config).hexdigest()}))
+
+        self.assertTrue(self.publisher.activate(previous)['success'])
+        self.assertTrue(self.publisher.activate(current)['changed'])
+        self.assertEqual(self.release('first')[0], current)
+        self.assertFalse(self.publisher.activate(current)['changed'])
+        self.assertTrue(self.publisher.activate(previous)['success'])
 
     def test_corrupt_candidate_and_failed_health_preserve_the_previous_pair(self):
         first, _, _ = self.release('first')

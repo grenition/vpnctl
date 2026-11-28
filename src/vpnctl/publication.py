@@ -35,8 +35,10 @@ def nginx_config(hosting, release_id, profiles):
     url = urlsplit(hosting.base_url)
     port = url.port or (443 if url.scheme == 'https' else 80)
     tls = ' ssl' if url.scheme == 'https' else ''
-    lines = ['user www-data;', 'worker_processes 1;', f'pid {REMOTE_ROOT}/nginx.pid;', 'error_log /dev/null crit;',
-             'events { worker_connections 128; }', 'http {', 'access_log off;', 'server_tokens off;', 'default_type application/json;',
+    workers = ['worker_processes auto;', 'worker_rlimit_nofile 8192;'] if hosting.websocket_port else ['worker_processes 1;']
+    connections = 4096 if hosting.websocket_port else 128
+    lines = ['user www-data;', *workers, f'pid {REMOTE_ROOT}/nginx.pid;', 'error_log /dev/null crit;',
+             f'events {{ worker_connections {connections}; }}', 'http {', 'access_log off;', 'server_tokens off;', 'default_type application/json;',
              'server {', f'listen 0.0.0.0:{port}{tls};', f'listen [::]:{port}{tls};', f'server_name {json.dumps(url.hostname)};',
              'autoindex off;', 'log_not_found off;']
     if tls:
@@ -59,6 +61,8 @@ def nginx_config(hosting, release_id, profiles):
 
 def save_publication(directory, hosting, profiles, bodies):
     descriptor = {'hosting': asdict(hosting), 'profiles': profiles}
+    # The final configuration embeds its own release path. Hash it with that path normalized.
+    descriptor['nginx_sha256'] = hashlib.sha256(nginx_config(hosting, 'RELEASE_ID', profiles)).hexdigest()
     release_id = digest(descriptor)
     contents = {credential + '.json': body for credential, body in bodies.items()}
     contents['nginx.conf'] = nginx_config(hosting, release_id, profiles)
