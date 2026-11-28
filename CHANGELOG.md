@@ -2,6 +2,12 @@
 
 See [GitHub Releases](https://github.com/grenition/self-managed-vpn/releases) for published packages. Dates for versions 0.1.0 and 0.1.1 record when the local builds were prepared.
 
+## v0.1.2 (2026-11-28)
+
+### Fix
+
+- **publication**: give WebSocket tunnels enough worker connections
+
 ## v0.1.1 (2026-11-20)
 
 ### Fixes
