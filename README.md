@@ -88,6 +88,8 @@ Run `vpnctl check` to verify the servers. On the entry, `russian: passed` and `f
 | Refresh a device profile | Refresh the subscription in Happ and reconnect. |
 | Diagnose a failure | Run `vpnctl check --json` for SSH, VPN service and per-route results. |
 
+To upgrade an existing WebSocket entry, install the updated CLI and run `vpnctl apply` from the network directory. It republishes the subscription and increases Nginx's connection capacity. Existing links stay valid. Applying a new CLI version can briefly interrupt the tunnel when Xray activates its release.
+
 Keep an encrypted backup of **`network.toml` and the entire adjacent `.vpnctl/` directory**. They hold VPN keys, issued access and recovery state. Back up the SSH key and known-hosts file separately. When moving to another management computer, restore these files before running `apply`.
 
 Use the full configuration format for custom routing, multiple entries or your own domain. [Full TOML example](lab/routed.example.toml) and [architecture and routing](docs/architecture.md)
