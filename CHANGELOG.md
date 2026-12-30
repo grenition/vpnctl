@@ -2,6 +2,12 @@
 
 See [GitHub Releases](https://github.com/grenition/vpnctl/releases) for published packages. Dates for versions 0.1.0 and 0.1.1 record when the local builds were prepared.
 
+## v0.1.3 (2026-12-30)
+
+### Fix
+
+- **cli**: prevent accidental reuse of state across networks
+
 ## v0.1.2 (2026-11-28)
 
 ### Fix
