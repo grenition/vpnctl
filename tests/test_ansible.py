@@ -9,14 +9,21 @@ import unittest
 from unittest.mock import patch
 
 import ansible_runner
+import yaml
 
 from vpnctl.ansible import DeploymentError, inventory, run_playbook
 from vpnctl.network import ConfigError, SSH, parse_network
+from vpnctl.resources import PLAYBOOKS
 from vpnctl.state import private_directory
 from test_network import topology
 
 
 class AnsibleTests(unittest.TestCase):
+    def test_base_role_installs_curl_for_route_checks(self):
+        tasks = yaml.safe_load((PLAYBOOKS / 'roles/vpnctl_base/tasks/main.yml').read_text())
+        packages = [task['ansible.builtin.apt']['name'] for task in tasks if 'ansible.builtin.apt' in task]
+        self.assertTrue(any('curl' in names for names in packages))
+
     def test_ssh_via_keeps_both_hosts_pinned_and_selects_current_jump_user(self):
         data = topology()
         for index, node in enumerate(data['nodes'], 1):

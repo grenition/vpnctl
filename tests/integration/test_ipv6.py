@@ -47,13 +47,15 @@ else:print(json.dumps({'error':last_error}))
 '''
             self.assertEqual(json.loads(lab.remote('entry-1', 'python3', '-c', baseline, address, str(port))), {'ipv6': True})
             probe.start()
-            self.assertEqual(probe.query('ipv6.test', kind=28).get('rcode'), 5)
+            aaaa = probe.query('ipv6.test', kind=28)
+            self.assertEqual(aaaa.get('rcode'), 0, aaaa)
+            self.assertEqual(aaaa.get('answers'), 0, aaaa)
             self.assertFalse(any(probe.events('ipv6.test').values()))
             self.assertNotEqual(probe.request('[' + address + ']', port)['rc'], 0)
             probe.stop_client()
             probe.start_client(routing={'domainStrategy': 'AsIs', 'rules': [{'type': 'field', 'ip': ['::/0'], 'outboundTag': probe.entry.id}]})
             self.assertNotEqual(probe.request('[' + address + ']', port)['rc'], 0, 'Entry accepted IPv6 from a client without the block rule')
-            atomic_json(lab.store.directory / 'lab/ipv6-check.json', {'baseline_reachable': True, 'aaaa_refused': True,
+            atomic_json(lab.store.directory / 'lab/ipv6-check.json', {'baseline_reachable': True, 'aaaa_nodata': True,
                         'client_ipv6_blocked': True, 'entry_ipv6_blocked': True})
         finally:
             probe.close()

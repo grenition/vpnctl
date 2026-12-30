@@ -50,7 +50,9 @@ class DestinationBoundaryTests(unittest.TestCase):
             self.assertIn(socket.inet_aton(exit_address), packet)
             for _ in range(6):
                 observed.append(request(multiple))
-            self.assertEqual(probe.query(multiple, kind=28).get('rcode'), 5)
+            aaaa = probe.query(multiple, kind=28)
+            self.assertEqual(aaaa.get('rcode'), 0, aaaa)
+            self.assertEqual(aaaa.get('answers'), 0, aaaa)
             self.assertEqual(request(rotating), 'entry-1')
             records[rotating] = [{'type': 'A', 'value': exit_address, 'ttl': 1}]
             probe.records({'entry-1': {}, 'exit-1': records})

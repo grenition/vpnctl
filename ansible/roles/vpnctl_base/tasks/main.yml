@@ -16,6 +16,7 @@
     name:
       - sudo
       - ufw
+      - curl
       - unzip
       - ca-certificates
     state: present

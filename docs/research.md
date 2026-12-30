@@ -1,17 +1,8 @@
 # Self-hosted VPN for ten users
 
-Start with one Russian entry, one foreign exit and one personal Happ subscription per user. Entry and exit counts must scale independently. Xray and two TCP transport options are candidates for testing.
+The 17 November 2026 source review proposed one Russian entry, one foreign exit and one personal Happ subscription per user. It recommended testing two TCP transports with Xray. The report predates deployment and carrier tests.
 
-Source review, **17 November 2026**. This report records the design before deployment or network tests.
-
-## Reading guide
-
-| Document | Contents |
-| --- | --- |
-| This report | Research conclusions, protocol comparison and revisions to earlier recommendations |
-| [Architecture](architecture.md) | Topology, subscriptions, failover and domestic routes |
-| [Operations and pilot](operations.md) | Providers, budget, node replacement and test criteria |
-| [Sources](sources.md) | Dated discussions, documentation and limits of the evidence |
+See the [current architecture](architecture.md), the [pilot plan](operations.md) and the [research sources](sources.md).
 
 ## Requirements
 
@@ -24,7 +15,7 @@ Source review, **17 November 2026**. This report records the design before deplo
 - Resize entries and exits independently, for example from one to three entries and back to two with one exit and stable subscription URLs.
 - Treat a bot and a user management interface as optional.
 
-The budget and client operating systems were still open at review time. The following costs and recovery times are pilot parameters.
+The budget and client operating systems were still open at review time.
 
 ## What the field reports establish
 
@@ -66,7 +57,7 @@ VLESS specifies the proxy protocol, XHTTP or RAW the transport, and TLS or REALI
 | WireGuard or OpenVPN without additional obfuscation | Internal link where the network carries it | Avoid relying on it as the only client entry |
 | XDRIVE | Monitor after the initial version | Public testing, cloud backend and client version dependencies |
 
-Xray developers [recommend XHTTP for gRPC users](https://xtls.github.io/en/config/transports/grpc.html). This does not establish how it compares with REALITY on Russian networks. Test both TCP options on the same paths and prefer the one with fewer failures.
+Xray developers recommend XHTTP for gRPC users. The review found no comparison with REALITY on Russian networks. Test both TCP options on the same paths and prefer the one with fewer failures. [Xray gRPC documentation](https://xtls.github.io/en/config/transports/grpc.html)
 
 Happ [documents Hysteria2](https://www.happ.su/main/faq/hysteria2). Hysteria distinguishes QUIC restrictions from complete UDP blocking. Happ documents Salamander. Verify Gecko support separately from experimental upstream availability. [Hysteria settings](https://v2.hysteria.network/docs/advanced/Full-Client-Config/)
 
@@ -89,5 +80,3 @@ The [9 November XDRIVE announcement](https://github.com/XTLS/Xray-core/pull/7352
 One domestic entry and one foreign exit can test the cascade, routing and subscription. Neither hop has redundancy at that size.
 
 Add nodes according to measurements, load and budget. Retire a node by updating its dependents and allowing time for client migration while keeping the same subscription URL.
-
-The [architecture](architecture.md) defines the resizing requirements. The [pilot plan](operations.md) describes tests. Providers, timings and mechanisms remain proposals until tested.

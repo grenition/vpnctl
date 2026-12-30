@@ -66,15 +66,39 @@ class NetworkTests(unittest.TestCase):
             with self.subTest(port=value), self.assertRaises(ConfigError):
                 parse_network(data)
 
+    def test_dns_checks_and_failover_reject_port_zero(self):
+        for field, settings in (
+            ("dns", {"foreign": [{"url": "https://dns.test:0/dns-query", "bootstrap": ["192.0.2.53"]}]}),
+            ("checks", [{"node": "entry-1", "route": "foreign", "url": "https://check.test:0/", "expect": {"ok": True}}]),
+            ("failover", {"probe_url": "http://192.0.2.5:0/"}),
+        ):
+            with self.subTest(field=field), self.assertRaisesRegex(ConfigError, "port between 1 and 65535"):
+                parse_network(topology() | {field: settings})
+
+    def test_checks_require_a_node_id(self):
+        for node in (["entry-1"], {"id": "entry-1"}):
+            check = {"node": node, "route": "foreign", "url": "https://check.test/", "expect": {"ok": True}}
+            with self.subTest(node=node), self.assertRaisesRegex(ConfigError, "existing node"):
+                parse_network(topology() | {"checks": [check]})
+
     def test_toml_loading_and_safe_errors(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "network.toml"
+            path = Path(directory) / "private-config.toml"
             path.write_text('schema_version = 1\nproject_id = "empty"\n')
             self.assertEqual(load_network(path).project_id, "empty")
-            path.write_text('secret = "sensitive-token')
+            for content, message in (
+                (b'secret = "sensitive-token', "Network configuration contains invalid TOML"),
+                (b'\xffsensitive-token', "Network configuration must use UTF-8"),
+            ):
+                path.write_bytes(content)
+                with self.subTest(message=message):
+                    with self.assertRaises(ConfigError) as caught:
+                        load_network(path)
+                    self.assertEqual(str(caught.exception), message)
+            path.unlink()
             with self.assertRaises(ConfigError) as caught:
                 load_network(path)
-            self.assertNotIn("sensitive-token", str(caught.exception))
+            self.assertEqual(str(caught.exception), "Cannot read the network configuration file")
 
     def test_unknown_fields_fail_instead_of_ignoring_policy(self):
         data = topology()
