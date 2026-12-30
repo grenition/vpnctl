@@ -2,6 +2,7 @@ from vpnctl.adapters import Registry
 from vpnctl.builtin_adapters import registry
 from vpnctl.diagnostics import SECRET_KEY, redact, secret_values
 from vpnctl.network import Network
+from vpnctl.retirement import check_omitted_nodes
 from vpnctl.revisions import revision
 from vpnctl.state import StateError
 
@@ -9,10 +10,10 @@ from vpnctl.state import StateError
 def plan(network: Network, state: dict, adapters: Registry = registry) -> dict:
     if state["project_id"] != network.project_id:
         raise StateError("State belongs to a different project")
+    unconfirmed = check_omitted_nodes(network, state)
     adapters.validate(network)
     desired = revision(network.serving(), state)
     changes = []
-    desired_ids = {node.id for node in network.nodes}
     for node in sorted(network.nodes, key=lambda node: (node.role != "exit", node.id)):
         current = state["nodes"].get(node.id, {})
         if current and current["role"] != node.role:
@@ -32,9 +33,9 @@ def plan(network: Network, state: dict, adapters: Registry = registry) -> dict:
             "active_geodata": current.get("active_geodata"),
             "error": current.get("error"),
         })
-    for node_id, current in sorted(state["nodes"].items()):
-        if node_id not in desired_ids:
-            changes.append({"node": node_id, "role": current["role"], "action": "drain", "applied_release": current.get("applied_release")})
+    for node_id, current in sorted(unconfirmed.items()):
+        changes.append({"node": node_id, "role": current["role"], "action": "inspect",
+                        "applied_release": None, "error": current.get("error")})
     secrets = secret_values(state["service_secrets"]) | set(state["access"])
     for access in state["access"].values():
         for key, value in access.items():

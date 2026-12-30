@@ -3,7 +3,7 @@ from ipaddress import ip_address, ip_network
 from pathlib import Path
 import re
 import tomllib
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from vpnctl.config import identifier, port, strings, table, text
 from vpnctl.errors import ConfigError
@@ -175,6 +175,11 @@ def records(value: object, location: str) -> list[dict]:
     return value
 
 
+def http_port(parts: SplitResult, location: str) -> int:
+    default = 443 if parts.scheme == 'https' else 80
+    return port(parts.port if parts.port is not None else default, location)
+
+
 def parse_network(data: dict) -> Network:
     table(data, "network", {"schema_version", "project_id", "nodes", "connections", "policy", "dns", "geodata", "checks", "failover", "publication"})
     if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
@@ -298,7 +303,7 @@ def parse_network(data: dict) -> Network:
             try:
                 parts = urlsplit(url)
                 valid = parts.scheme == "https" and parts.hostname and parts.path and not parts.username and not parts.password and not parts.fragment
-                port(parts.port or 443, "DNS resolver port")
+                http_port(parts, "DNS resolver port")
             except ValueError:
                 valid = False
             if not valid:
@@ -326,13 +331,14 @@ def parse_network(data: dict) -> Network:
         raise ConfigError('Network checks require an array')
     for item in raw_checks:
         table(item, 'check', {'node', 'route', 'url', 'expect', 'response_format'})
-        if item.get('node') not in node_ids or item.get('route') not in ('russian', 'foreign'):
+        node = item.get('node')
+        if not isinstance(node, str) or node not in node_ids or item.get('route') not in ('russian', 'foreign'):
             raise ConfigError('Check requires an existing node and a russian or foreign route')
         url = text(item.get('url'), 'check URL')
         try:
             parts = urlsplit(url)
             valid = parts.scheme in ('http', 'https') and parts.hostname and not parts.username and not parts.password and not parts.fragment
-            port(parts.port or 443, 'check port')
+            http_port(parts, 'check port')
         except ValueError:
             valid = False
         expected = item.get('expect')
@@ -341,7 +347,7 @@ def parse_network(data: dict) -> Network:
         response_format = item.get('response_format', 'json')
         if response_format not in ('json', 'cloudflare-trace'):
             raise ConfigError('Unsupported check response format')
-        checks.append(Check(item['node'], item['route'], url, expected, response_format))
+        checks.append(Check(node, item['route'], url, expected, response_format))
     failover = None
     if 'failover' in data:
         item = table(data['failover'], 'failover', set(Failover.__dataclass_fields__))
@@ -350,7 +356,7 @@ def parse_network(data: dict) -> Network:
             parts = urlsplit(url)
             address = ip_address(parts.hostname)
             valid = parts.scheme in ('http', 'https') and not parts.username and not parts.password and not parts.fragment
-            port(parts.port or 443, 'failover probe port')
+            http_port(parts, 'failover probe port')
             if ipv6 == 'block' and address.version == 6:
                 valid = False
         except ValueError:
@@ -377,7 +383,7 @@ def parse_network(data: dict) -> Network:
             parts = urlsplit(url)
             valid = parts.scheme in ({'http', 'https'} if node.provider == 'lima' else {'https'}) and parts.hostname and not parts.username and not parts.password and not parts.query and not parts.fragment
             valid = valid and re.fullmatch(r'[a-zA-Z0-9.:-]+', parts.hostname) and re.fullmatch(r'(?:/[a-zA-Z0-9_-]+)*', parts.path)
-            listener_port = port(parts.port if parts.port is not None else (443 if parts.scheme == 'https' else 80), 'publication port')
+            listener_port = http_port(parts, 'publication port')
         except ValueError:
             valid = False
         if not valid:
@@ -430,7 +436,9 @@ def load_network(path: Path) -> Network:
         with path.open("rb") as stream:
             data = tomllib.load(stream)
             return parse_network(two_hop(data) if 'entry' in data or 'exit' in data else data)
+    except UnicodeDecodeError:
+        raise ConfigError("Network configuration must use UTF-8") from None
     except tomllib.TOMLDecodeError:
-        raise ConfigError("network.toml: invalid TOML") from None
+        raise ConfigError("Network configuration contains invalid TOML") from None
     except OSError:
-        raise ConfigError("network.toml: cannot read configuration") from None
+        raise ConfigError("Cannot read the network configuration file") from None

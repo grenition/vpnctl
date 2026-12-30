@@ -2,14 +2,7 @@
 
 Reviewed **17 November 2026**. GitHub dates use `created_at` or `published_at` to distinguish publication from later page updates.
 
-## Interpreting the evidence
-
-| Source type | Establishes | Limits |
-| --- | --- | --- |
-| Documentation and releases | Documented version capabilities and constraints | Reachability depends on the carrier |
-| Participant report | Symptoms on the stated network and configuration | Cause and nationwide prevalence require separate evidence |
-| Pricing page | Listed price and specifications | Final bill, availability and VPN suitability require verification |
-| Design decision | Proposed system behavior | Implementation and performance require testing |
+Release notes describe capabilities for specific versions. Participant reports describe symptoms on the tested connection. Establishing cause or nationwide prevalence would require separate evidence. Listed prices and specifications leave the final bill, availability and suitability for VPN use open.
 
 ## Dated discussions and releases
 
@@ -29,7 +22,7 @@ Reviewed **17 November 2026**. GitHub dates use `created_at` or `published_at` t
 
 ## Protocol and client documentation
 
-These pages were read on 17 November. Entries without a publication date retain that uncertainty.
+The links below reflect the documentation available on 17 November 2026. Some pages had no publication date.
 
 | Source | Relevant information |
 | --- | --- |
@@ -39,7 +32,7 @@ These pages were read on 17 November. Entries without a publication date retain 
 | [Xray routing](https://xtls.github.io/en/config/routing.html) | Rules, balancing, fallback and the distinction between a lookup and a change of destination |
 | [Observatory](https://xtls.github.io/en/config/observatory.html) | HTTP probes for outbounds |
 | [Hysteria2 settings](https://v2.hysteria.network/docs/advanced/Full-Client-Config/) | QUIC restrictions, UDP blocking, Salamander and experimental Gecko |
-| [AmneziaWG 3.1](https://amnezia.org/ru/blog/amneziawg-3-1-is-here%20) | Self-hosted option. The developer supplied the resilience claims |
+| [AmneziaWG 3.1](https://amnezia.org/ru/blog/amneziawg-3-1-is-here) | Self-hosted option. The developer supplied the resilience claims |
 | [Happ subscription management](https://www.happ.su/main/dev-docs/app-management) | Refresh interval, fallback URL and advanced parameters |
 | [Provider ID](https://www.happ.su/main/dev-docs/provider-id) | Registration and daily request containing device data |
 | [Happ privacy policy](https://www.happ.su/main/privacy-policy) | Vendor statements on diagnostics and HWID transmission. Independent audit remains outside this review |
@@ -58,7 +51,7 @@ These pages were read on 17 November. Entries without a publication date retain 
 | [Serverum](https://serverum.ru/) | Listed RUB 282/month with IPv4. API and suitability remained untested |
 | [Timeweb Cloud](https://timeweb.cloud/services/vds-vps) | Listed MSK Ultra 15 at RUB 1,920/month. Other configurations may cost less |
 | [Timeweb cloud-init](https://timeweb.cloud/docs/cloud-servers/manage-servers/cloud-init) | Documented initial server setup |
-| [Hetzner Cloud](https://www.hetzner.com/cloud/) | Public product page. The current price of the selected VPS could not be confirmed |
+| [Hetzner Cloud](https://www.hetzner.com/cloud/) | Public product page. The review could not confirm a price for the selected VPS |
 | [Porkbun pricing](https://porkbun.com/products/domains/com) and [API](https://porkbun.com/api/json/v3/documentation) | .com from USD 11.81 and DNS management. No domain purchase took place |
 | [Yandex Object Storage](https://yandex.cloud/en/docs/storage/concepts/hosting) | Static hosting and custom domains. Test Happ's header requirements |
 | [Selectel S3](https://docs.selectel.ru/en/s3/buckets/website/) | Static hosting. Reachability from mobile networks requires testing |
@@ -66,20 +59,19 @@ These pages were read on 17 November. Entries without a publication date retain 
 
 ## Social posts and sources without verified dates
 
-A [Reddit thread about Rostelecom mobile](https://www.reddit.com/r/methodvpn/comments/1xrjaqt/) describes differences between LTE and Wi-Fi. Replies disagree, and the available page shows relative timestamps only. The chronology therefore omits an exact date.
+A Reddit thread about Rostelecom mobile describes differences between LTE and Wi-Fi. Replies disagree, and the available page showed only relative timestamps. [Rostelecom mobile thread](https://www.reddit.com/r/methodvpn/comments/1xrjaqt/)
 
 In a [Reddit thread on recurring REALITY failures](https://www.reddit.com/r/methodvpn/comments/1xli9de/), the author later qualified the initial conclusions. Check subsequent comments before attributing an outage to the mechanism in the title.
 
 A [16 May 2026 post about XHTTP and CDNs](https://x.com/NFTCPS/status/2055492294833512750?lang=en) advertises a deployment method. It gives no November reachability measurements for Russian networks and did not inform the primary transport choice.
 
-The Threads search produced no verifiable technical material for this decision. Its coverage was limited.
+The limited Threads search found no verifiable technical material for the protocol decision.
 
 ## Review limitations
 
 - The review included no first-hand measurements from Russian carriers.
 - Provider registration, payment and account-specific terms remained untested.
 - Device tests for automatic failover, Provider ID and geofile activation remained outstanding.
-- The GitHub MCP connection lacked Discussions support. The review used the web interface for the XHTTP discussion.
 - The earlier Hetzner price link returned 404, so the estimate omitted that price.
 
 For the next review, check Happ and Xray releases, subscription terms and pilot results first. Recheck forum reports about individual IPs before recommending any provider.

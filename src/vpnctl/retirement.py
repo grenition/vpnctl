@@ -20,6 +20,19 @@ def stop_managed(network, store, node, *, runner=run_playbook):
         raise DeploymentError(f'Node {node.id}: stopping managed services failed')
 
 
+def check_omitted_nodes(network, state):
+    configured = {node.id for node in network.nodes}
+    omitted = {key: record for key, record in state['nodes'].items()
+               if key not in configured and record.get('desired_state') != 'absent'}
+    deployed = sorted(key for key, record in omitted.items() if record.get('applied_release'))
+    if deployed:
+        raise DeploymentError(
+            'Complete retirement before omitting nodes: ' + ', '.join(deployed) + '. '
+            'If deployment was incomplete, retry vpnctl apply with the nodes active before draining them.'
+        )
+    return omitted
+
+
 def begin_transitions(network, store, grace_seconds):
     from time import time
     from vpnctl.snapshots import load_snapshot
@@ -27,11 +40,7 @@ def begin_transitions(network, store, grace_seconds):
     if not isinstance(grace_seconds, int) or grace_seconds < 0:
         raise DeploymentError('Grace period must be a nonnegative number of seconds')
     state = store.read()
-    configured = {node.id for node in network.nodes}
-    missing = {key for key, record in state['nodes'].items() if record.get('applied_release')
-               and record.get('desired_state') != 'absent'} - configured
-    if missing:
-        raise DeploymentError('Explicitly drain nodes before omitting them: ' + ', '.join(sorted(missing)))
+    check_omitted_nodes(network, state)
     changed = False
     for node in network.nodes:
         record = state['nodes'].get(node.id, {})

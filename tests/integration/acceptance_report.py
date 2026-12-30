@@ -33,7 +33,7 @@ CHECKS = {
     'happ-import': 'core_start_success routing_verified single_subscription_import dns_verified russian_from_controller foreign_via_exit',
     'happ-provider': 'same_subscription_url provider_a.both_hashes_match provider_a.system_http_verified failed_provider_b.old_hash_matches.geosite failed_provider_b.old_hash_matches.geoip',
     'ip-boundary': 'ordinary_domain russian_priority aaaa_blocked cache_change divergent_node_dns_did_not_change_destination entry_pins_domain_requests',
-    'ipv6': 'aaaa_refused baseline_reachable client_ipv6_blocked entry_ipv6_blocked',
+    'ipv6': 'aaaa_nodata baseline_reachable client_ipv6_blocked entry_ipv6_blocked',
     'managed-stop': 'timer_disabled services_stopped fixture_preserved registry_preserved',
     'policy': 'admin_blocked local_route metadata_blocked unknown_blocked',
     'profile-export': 'body_is_json diagnostic_uri_separate foreign_path_verified repeat_preserves_profile server_credential_accepted',

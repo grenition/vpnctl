@@ -1,4 +1,4 @@
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 import io
 import json
@@ -17,6 +17,39 @@ from test_network import topology
 
 
 class PlanTests(unittest.TestCase):
+    def test_plan_keeps_omitted_nodes_visible_after_incomplete_activation(self):
+        state = {"project_id": "test-network", "access": {}, "service_secrets": {}, "nodes": {
+            "entry-2": {"role": "entry", "desired_state": "active", "applied_release": None,
+                        "error": "Firewall reconciliation failed after activation"},
+        }}
+        report = plan(parse_network(topology()), state)
+        node = next(item for item in report["nodes"] if item["node"] == "entry-2")
+        self.assertEqual(node["action"], "inspect")
+        self.assertIsNone(node["applied_release"])
+        self.assertEqual(node["error"], state["nodes"]["entry-2"]["error"])
+
+    def test_plan_rejects_omitted_live_nodes_and_ignores_retired_ones(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "network.toml"
+            config.write_text('schema_version = 1\nproject_id = "test-network"\n[[nodes]]\nid = "entry-1"\nrole = "entry"\nprovider = "lima"\n')
+            store = StateStore(config.parent / ".vpnctl", "test-network")
+            state = store.initialize()
+            args = ["--network", str(config), "plan", "--json"]
+            for status in ("active", "draining", "absent"):
+                with self.subTest(status=status), store.lock():
+                    state["nodes"]["exit-1"] = {"role": "exit", "applied_release": "old", "desired_state": status}
+                    store.save(state)
+                    with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors:
+                        result = main(args)
+                    if status == "absent":
+                        self.assertEqual(result, 0)
+                        self.assertEqual([node["node"] for node in json.loads(output.getvalue())["nodes"]], ["entry-1"])
+                    else:
+                        self.assertEqual(result, 1)
+                        self.assertIn("exit-1", errors.getvalue())
+                        self.assertEqual(output.getvalue(), "")
+                    self.assertEqual(store.read(), state)
+
     def test_plan_is_read_only_and_hides_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             store = StateStore(Path(directory) / "state", "test-network")

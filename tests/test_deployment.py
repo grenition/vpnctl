@@ -1,17 +1,19 @@
 from dataclasses import replace
 from pathlib import Path
+import base64
 import json
 import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 import uuid
 
 import test_bundles
 
 from vpnctl.ansible import DeploymentError, NodeResult, RunResult
 from vpnctl.deployment import apply
-from vpnctl.network import Check, Failover, Publication, SSH
+from vpnctl.network import Check, Failover, Publication, SSH, parse_network, two_hop
 from vpnctl.profiles import export
 from vpnctl.publication import publish
 from vpnctl.rollback import rollback
@@ -143,6 +145,50 @@ class DeploymentTests(unittest.TestCase):
         entries = [outbound for outbound in config['outbounds'] if outbound['protocol'] == 'vless']
         self.assertEqual(len(entries), 3)
         self.assertTrue(all(item['settings']['vnext'][0]['users'][0]['id'] == self.credential for item in entries))
+
+    def test_two_hop_publishes_native_happ_websocket_subscription(self):
+        network = parse_network(two_hop({'project_id': self.network.project_id,
+                                         'entry': {'address': '192.0.2.1'},
+                                         'exit': {'address': '198.51.100.2'},
+                                         'ssh': {'known_hosts_file': str(self.root / 'known_hosts')}}))
+        self.network = replace(network, geodata=None)
+        with patch('vpnctl.publication.deploy_publication'), patch('vpnctl.xray.validate_config'):
+            self.assertTrue(self.deploy()['success'])
+            first = publish(self.network, self.store)
+            url = json.loads(Path(first['url_file']).read_bytes())['url']
+            retry = publish(self.network, self.store)
+
+        self.assertEqual(url, f'{network.publication.base_url}/{self.credential}.json')
+        self.assertEqual(json.loads(Path(retry['url_file']).read_bytes())['url'], url)
+        self.assertEqual(retry['release_id'], first['release_id'])
+
+        source = self.store.directory / 'publications' / first['release_id']
+        body = base64.b64decode((source / f'{self.credential}.json').read_bytes(), validate=True).decode()
+        uri, = body.splitlines()
+        payload = urlsplit(uri)
+        hostname = urlsplit(url).hostname
+        self.assertEqual((payload.scheme, payload.username, payload.hostname, payload.port, payload.fragment),
+                         ('vless', self.credential, '192.0.2.1', 8443, network.project_id))
+        self.assertEqual(parse_qs(payload.query), {'type': ['ws'], 'security': ['tls'], 'encryption': ['none'],
+                                                   'sni': [hostname], 'host': [hostname], 'path': ['/vpn-stream']})
+
+        manifest = json.loads((source / 'manifest.json').read_bytes())
+        headers = manifest['descriptor']['profiles'][self.credential]['headers']
+        self.assertEqual(headers['content-type'], 'text/plain')
+        self.assertEqual(headers['profile-title'], network.project_id)
+        prefix = 'happ://routing/onadd/'
+        self.assertTrue(headers['routing'].startswith(prefix))
+        routing = json.loads(base64.b64decode(headers['routing'].removeprefix(prefix), validate=True))
+        self.assertEqual(routing['GlobalProxy'], 'true')
+        self.assertEqual(routing['FakeDNS'], 'true')
+        self.assertEqual(routing['DirectSites'], ['full:' + hostname])
+        self.assertEqual(routing['DirectIp'], ['192.0.2.1'])
+        self.assertEqual(routing['DnsHosts'], {hostname: '192.0.2.1'})
+        for prefix, resolver in (('Remote', network.dns.foreign[0]), ('Domestic', network.dns.russian[0])):
+            with self.subTest(resolver=prefix):
+                self.assertEqual(routing[prefix + 'DNSType'], 'DoH')
+                self.assertEqual(routing[prefix + 'DNSIP'], resolver.bootstrap[0])
+                self.assertEqual(routing[prefix + 'DNSDomain'], resolver.url)
 
     def test_snapshot_records_observed_bundle_instead_of_requested_bundle(self):
         source = test_bundles.BundleTests()

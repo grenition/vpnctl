@@ -10,8 +10,8 @@
         state: present
         policy_rc_d: 101
 
-    - name: Check for a separately managed nginx instance
-      ansible.builtin.command: systemctl is-active nginx.service
+    - name: Read the exact nginx unit state without stopping the service
+      ansible.builtin.command: systemctl is-active nginx.service  # noqa: command-instead-of-module
       register: default_nginx
       changed_when: false
       failed_when: default_nginx.stdout not in ['inactive', 'failed']
